@@ -28,9 +28,10 @@ import com.toasttab.entangler.analyzer.spotless.SpotlessFormat
 import com.toasttab.entangler.analyzer.spotless.spotless
 import com.toasttab.entangler.workspace.ProjectReport
 import com.toasttab.entangler.workspace.WiringReader
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.Base64
 import kotlin.io.path.createDirectories
@@ -39,12 +40,32 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-private val synced: ProjectWiring by lazy { formatted.build.rootProject() }
+private class SyncedBuilds(
+    directory: Path
+) {
+    val formatted: FormattedRepository by lazy { FormattedRepository(FormattedBuild(directory.resolve("formatted"), RULES)) }
+    val synced: ProjectWiring by lazy { formatted.build.rootProject() }
+    val protobufRepository: ProtobufRepository by lazy { ProtobufRepository(directory.resolve("protobuf")) }
+}
+
+private lateinit var builds: SyncedBuilds
+
+private val formatted: FormattedRepository
+    get() = builds.formatted
+
+private val synced: ProjectWiring
+    get() = builds.synced
+
+private val protobufRepository: ProtobufRepository
+    get() = builds.protobufRepository
 
 private fun format(name: String): SpotlessFormat =
     synced.spotless!!.formats.single { it.name == name }
 
 class SyncScriptTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `reports each Spotless format's steps, inputs, encoding and line endings`() {
         val spotless = synced.spotless!!
@@ -80,7 +101,7 @@ class SyncScriptTest {
         val written = String(Base64.getDecoder().decode(state.str("bytes")), Charsets.ISO_8859_1)
 
         assertThat(state.strings("local")).containsExactly(".editorconfig", "built/com/example/rules/1.0/rules-1.0.jar").inOrder()
-        assertThat(state.strings("fetched").filterNot { it.startsWith("$ktlintRepository/") }).isEmpty()
+        assertThat(state.strings("fetched").filterNot { it.startsWith("${formatted.build.ktlintRepository}/") }).isEmpty()
         assertThat(state.strings("fetched").map { it.substringAfterLast('/') }).contains("ktlint-cli-$KTLINT.jar")
         assertThat(written).doesNotContain(formatted.build.root.toString())
         assertThat(written).contains("/@entangler-checkout@/.editorconfig")
@@ -95,7 +116,7 @@ class SyncScriptTest {
 
     @Test
     fun `reports unresolved format steps as unread even offline when network access cannot help`() {
-        val build = FormattedBuild("com.example:missing:1.0")
+        val build = FormattedBuild(temporary, "com.example:missing:1.0")
 
         build.sync("--offline").build()
         val unread = build.rootProject()
@@ -111,7 +132,7 @@ class SyncScriptTest {
     @Test
     fun `saves the sync with other tasks and the reason a compile classpath was unavailable offline`() {
         val unfetched = "\nsourceSets { extra }\ndependencies { extraImplementation 'com.example:missing:1.0' }\n"
-        val build = FormattedBuild(RULES, "http://127.0.0.1:9/elsewhere", unfetched)
+        val build = FormattedBuild(temporary, RULES, "http://127.0.0.1:9/elsewhere", unfetched)
         build.root.resolve("gradle.properties").writeText("kotlin.stdlib.default.dependency=false\n")
 
         build.sync("--offline").build()
@@ -128,7 +149,7 @@ class SyncScriptTest {
 
     @Test
     fun `the model records online sync as the reason each compile classpath was skipped`() {
-        val build = FormattedBuild(RULES)
+        val build = FormattedBuild(temporary, RULES)
 
         build.sync().build()
         val project = build.rootProject()
@@ -139,7 +160,7 @@ class SyncScriptTest {
 
     @Test
     fun `offline sync fails with an offline error when Gradle needs to download format steps`() {
-        val build = FormattedBuild("com.example:missing:1.0", "http://127.0.0.1:9/elsewhere")
+        val build = FormattedBuild(temporary, "com.example:missing:1.0", "http://127.0.0.1:9/elsewhere")
 
         val offline = build.sync("--offline").buildAndFail()
 
@@ -148,10 +169,10 @@ class SyncScriptTest {
 
     @Test
     fun `sync reports the same files when Gradle reuses the configuration cache with isolated projects`() {
-        val build = FormattedBuild(RULES)
+        val build = FormattedBuild(temporary.resolve("build"), RULES)
         val flags = arrayOf("--configuration-cache", "-Dorg.gradle.unsafe.isolated-projects=true")
 
-        val outside = Files.createTempDirectory("reports").toRealPath().resolve("reported")
+        val outside = temporary.resolve("reports").createDirectories().toRealPath().resolve("reported")
 
         val first = syncOf(build.root, outside, *flags).build()
         val reported = build.reportedFiles(first.output, outside)
@@ -166,7 +187,7 @@ class SyncScriptTest {
 
     @Test
     fun `reconfigures the requested project once per distinct argument value`() {
-        val build = FormattedBuild(RULES)
+        val build = FormattedBuild(temporary, RULES)
         val flags = arrayOf("--configuration-cache", "-Dorg.gradle.unsafe.isolated-projects=true")
         val named = "-Dentangler.again.:other=1"
 
@@ -180,7 +201,7 @@ class SyncScriptTest {
 
     @Test
     fun `includes build directory contents and Gradle output in the failure when sync reports are missing`() {
-        val build = FormattedBuild(RULES)
+        val build = FormattedBuild(temporary, RULES)
 
         val failure = assertThrows<AssertionError> { build.reportedFiles("what Gradle printed") }
 
@@ -190,7 +211,7 @@ class SyncScriptTest {
 
     @Test
     fun `reports KSP and kapt tasks as source generators for their source sets`() {
-        val root = Files.createTempDirectory("generating").toRealPath()
+        val root = temporary.resolve("generating").createDirectories().toRealPath()
         val reported = root.resolve("reported")
         root.resolve("settings.gradle").writeText("rootProject.name = 'generating'\n")
         root.resolve("build.gradle").writeText(
@@ -221,7 +242,7 @@ class SyncScriptTest {
 
     @Test
     fun `JVM test fixtures have a separate jar and task, and tests list main and test fixtures as friends`() {
-        val root = Files.createTempDirectory("lending").toRealPath()
+        val root = temporary.resolve("lending").createDirectories().toRealPath()
         val reported = root.resolve("reported")
         root.resolve("settings.gradle").writeText("rootProject.name = 'lending'\ninclude ':lender', ':user'\n")
         root.resolve("lender").createDirectories().resolve("build.gradle").writeText(
@@ -266,7 +287,7 @@ class SyncScriptTest {
 
     @Test
     fun `reports each Kotlin compile task's configured source directories regardless of name`() {
-        val root = Files.createTempDirectory("renaming").toRealPath()
+        val root = temporary.resolve("renaming").createDirectories().toRealPath()
         val reported = root.resolve("reported")
         root.resolve("settings.gradle").writeText("rootProject.name = 'renaming'\n")
         root.resolve("build.gradle").writeText(
@@ -366,5 +387,17 @@ class SyncScriptTest {
 
         assertThat(step.name).isEqualTo("buf")
         assertThat(protobufRepository.build.state(step.state).strings("fetched")).containsExactly(service.buf!!.exe)
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun prepare() {
+            builds = SyncedBuilds(shared)
+        }
     }
 }

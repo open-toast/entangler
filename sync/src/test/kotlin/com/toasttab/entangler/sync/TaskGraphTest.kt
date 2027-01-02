@@ -19,11 +19,15 @@ import com.google.common.truth.Truth.assertThat
 import org.gradle.api.DefaultTask
 import org.gradle.api.tasks.Copy
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 internal abstract class OwnTask : DefaultTask()
 
-class TaskGraphTest {
-    private val checkout = Checkout()
+class TaskGraphTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary)
     private val project = checkout.project
     private val tasks = project.tasks
 

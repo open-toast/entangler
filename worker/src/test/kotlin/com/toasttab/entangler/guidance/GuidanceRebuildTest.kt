@@ -24,6 +24,7 @@ import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.session.RETRIES
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -34,7 +35,9 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-internal class GuidanceRebuildTest : GuidanceSetup() {
+internal class GuidanceRebuildTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     private fun plannedAgain(): Boolean {
         val before = marked.plans.size
         ticks.pass()

@@ -17,11 +17,15 @@ package com.toasttab.entangler.sync
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Path
 import java.util.concurrent.Callable
 
-class TreesTest {
-    private val checkout = Checkout()
+class TreesTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary)
     private val project = checkout.project
     private val reader = checkout.reader()
 

@@ -24,10 +24,14 @@ import com.google.common.truth.Truth.assertThat
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.Usage
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Path
 
-class CompilationTest {
-    private val checkout = Checkout()
+class CompilationTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary)
     private val project = checkout.project
 
     @Test

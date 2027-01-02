@@ -30,6 +30,7 @@ import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -38,8 +39,10 @@ import java.util.concurrent.CompletableFuture
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
-class StatusTest {
-    private val synced = SyncedRepository()
+class StatusTest(
+    @TempDir temporary: Path
+) {
+    private val synced = SyncedRepository(temporary)
     private val home = synced.home
     private val settings = Settings(home, mapOf("ENTANGLER_AGENT_SESSIONS" to "2"))
     private val keeping = Keeping()

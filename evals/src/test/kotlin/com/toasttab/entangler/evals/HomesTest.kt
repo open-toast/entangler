@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
@@ -31,7 +32,7 @@ class HomesTest {
     lateinit var given: Path
 
     private fun temporary(): Path =
-        Files.createTempDirectory(given.toRealPath(), "evals")
+        given.toRealPath().resolve("evals").createDirectories()
 
     @Test
     fun `links tools and copies properties into each stream's Gradle home and copies the cache`() {

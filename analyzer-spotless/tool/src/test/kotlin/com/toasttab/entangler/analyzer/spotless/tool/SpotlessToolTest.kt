@@ -30,14 +30,16 @@ import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import com.toasttab.entangler.analyzer.spotless.settings.UNCORRECTED
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.ObjectOutputStream
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.writeText
 
 private const val MARK = "/@entangler-checkout@"
@@ -246,6 +248,9 @@ private val ToolReply.failed: List<ToolFinding>
     get() = findings.filter { it.severity == FAILED }
 
 class SpotlessToolTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `runs each step on the previous step's output and lists the steps that changed it`() {
         val reply = ask("one  \ntwo", listOf(step(TrimTrailingWhitespaceStep.create()), step(EndWithNewlineStep.create())))
@@ -307,7 +312,7 @@ class SpotlessToolTest {
 
     @Test
     fun `reports a thrown lint issue at its line after later steps run`() {
-        val root = Files.createTempDirectory("tool").toRealPath()
+        val root = temporary.resolve("tool").createDirectories().toRealPath()
         root.resolve("header.txt").writeText("// header\n")
         val heading = step(Heading(File("$MARK/header.txt")))
 
@@ -347,9 +352,9 @@ class SpotlessToolTest {
 
     @Test
     fun `reads marked files from the checkout unless the request specifies another location`() {
-        val root = Files.createTempDirectory("tool").toRealPath()
+        val root = temporary.resolve("tool").createDirectories().toRealPath()
         root.resolve("header.txt").writeText("// in the checkout\n")
-        val elsewhere = Files.createTempFile("header", ".txt").also { it.writeText("// elsewhere\n") }
+        val elsewhere = temporary.resolve("header.txt").createFile().also { it.writeText("// elsewhere\n") }
         val heading = Heading(File("$MARK/header.txt"))
 
         val redirected = ask("fine\n", listOf(step(heading, mapOf("header.txt" to elsewhere.toString()))), root)
@@ -360,7 +365,7 @@ class SpotlessToolTest {
 
     @Test
     fun `reuses a step until a settings file changes content, then reloads it`() {
-        val root = Files.createTempDirectory("tool").toRealPath()
+        val root = temporary.resolve("tool").createDirectories().toRealPath()
         val header = root.resolve("header.txt")
         val steps = listOf(step(Remembering(File("$MARK/header.txt"))))
         val tool = SpotlessTool()
@@ -392,7 +397,7 @@ class SpotlessToolTest {
 
     @Test
     fun `passes a step its own file and gives the other steps the original path`() {
-        val copy = Files.createTempFile("copy", ".txt")
+        val copy = temporary.resolve("copy.txt").createFile()
         copy.writeText("what the copy holds\n")
 
         val reply = ask("the content\n", listOf(step(Reading(), file = copy.toString()), step(Naming())))

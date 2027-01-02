@@ -33,6 +33,7 @@ import com.toasttab.entangler.harness.devin.Devin
 import com.toasttab.entangler.harness.opencode.OpenCode
 import com.toasttab.entangler.harness.pi.Pi
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -87,8 +88,10 @@ private object Extended : Harness {
 
 private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN, AGY, OPENCODE, PI, Extended)
 
-class InstallTest {
-    private val base: Path = Files.createTempDirectory("install").toRealPath()
+class InstallTest(
+    @TempDir temporary: Path
+) {
+    private val base: Path = temporary.resolve("install").createDirectories().toRealPath()
     private val user = base.resolve("user")
     private val tool = base.resolve("tool").createDirectories()
     private val install = Install(homeAt(tool), user, HARNESSES)

@@ -26,10 +26,14 @@ import org.jetbrains.kotlin.gradle.tasks.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.gradle.tasks.SubpluginOption
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
-class DetektTest {
-    private val checkout = Checkout()
+class DetektTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val checkout = Checkout(temporary.resolve("checkout").createDirectories())
     private val project = checkout.project
 
     init {
@@ -227,7 +231,7 @@ class DetektTest {
 
     @Test
     fun `reports compiler settings and plugins for tasks that resolve types`() {
-        val fetched = Files.createTempDirectory("fetched").toRealPath().resolve("kotlin-parcelize-compiler-2.5.0.jar").toFile()
+        val fetched = temporary.resolve("fetched").createDirectories().toRealPath().resolve("kotlin-parcelize-compiler-2.5.0.jar").toFile()
         compiling("compileDebugKotlin", "libs/debug.jar") {
             it.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
             it.pluginClasspath.from(fetched, project.file("plugin/build/libs/plugin.jar"))
@@ -321,7 +325,7 @@ class DetektTest {
 
     @Test
     fun `lists detekt and plugin jars resolved by the task with checkout-relative paths for local jars`() {
-        val fetched = Files.createTempDirectory("fetched").toRealPath().resolve("detekt-cli-2.0.0.jar").toFile()
+        val fetched = temporary.resolve("fetched").createDirectories().toRealPath().resolve("detekt-cli-2.0.0.jar").toFile()
         project.tasks.named("detekt", Detekt::class.java) {
             it.detektClasspath.from(fetched)
             it.pluginClasspath.from(fetched.resolveSibling("rules-0.7.0.jar"), project.file("build/libs/rules.jar"))

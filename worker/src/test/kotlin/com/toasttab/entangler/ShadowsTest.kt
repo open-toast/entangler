@@ -18,7 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Shadows
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -26,13 +26,16 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-class ShadowsTest {
-    private val base = Files.createTempDirectory("shadows")
+class ShadowsTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val base = temporary.resolve("shadows").createDirectories()
     private var now = Duration.ZERO
 
     private fun shadows(idle: Duration): Shadows =
@@ -81,7 +84,7 @@ class ShadowsTest {
     @Test
     fun `copies a previously analyzed file again when another file needs it as a neighbor`() {
         val shadows = shadows(Duration.ofMinutes(1))
-        val source = Files.createTempDirectory("sources").resolve("strings.xml").also { it.writeText("<resources/>") }
+        val source = temporary.resolve("sources").createDirectories().resolve("strings.xml").also { it.writeText("<resources/>") }
         val mirrored = "app/src/main/res/values-fr/strings.xml"
         shadows.kept("classpath", "app/src/main/res/values/strings.xml", "<resources/>") { it.mirror(source, mirrored) }
         shadows.kept("classpath", mirrored, "<resources/>") {}
@@ -94,7 +97,7 @@ class ShadowsTest {
     @Test
     fun `removes the shadow copy when the original file is gone`() {
         val shadows = shadows(Duration.ofMinutes(1))
-        val source = Files.createTempDirectory("sources").resolve("lint.xml").also { it.writeText("<lint/>") }
+        val source = temporary.resolve("sources").createDirectories().resolve("lint.xml").also { it.writeText("<lint/>") }
         val target = "app/src/main/kotlin/A.kt"
         val copied = shadows.kept("classpath", target, "class A") { it.mirror(source, "config/lint.xml")?.exists() }
         source.deleteExisting()
@@ -112,7 +115,7 @@ class ShadowsTest {
     @Test
     fun `removes a stale copy when keep lists only the other files`() {
         val shadows = shadows(Duration.ofMinutes(1))
-        val source = Files.createTempDirectory("sources").resolve("ids.xml").also { it.writeText("<resources/>") }
+        val source = temporary.resolve("sources").createDirectories().resolve("ids.xml").also { it.writeText("<resources/>") }
         val resources = "app/src/main/res"
         val target = "$resources/layout/screen.xml"
         shadows.kept("classpath", target, "<merge/>") { shadow ->

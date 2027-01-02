@@ -17,15 +17,20 @@ package com.toasttab.entangler.analyzer.spotless.sync
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.ObjectInputStream
-import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 
-class FreezerTest {
-    private val root = Files.createTempDirectory("freezer").toRealPath().toFile()
-    private val fetched = Files.createTempFile("fetched", ".jar").toRealPath().toFile()
+class FreezerTest(
+    @TempDir temporary: Path
+) {
+    private val root = temporary.resolve("freezer").createDirectories().toRealPath().toFile()
+    private val fetched = temporary.resolve("fetched.jar").createFile().toRealPath().toFile()
 
     private fun frozen(held: Any): Pair<Freezer, Any> {
         val bytes = ByteArrayOutputStream()

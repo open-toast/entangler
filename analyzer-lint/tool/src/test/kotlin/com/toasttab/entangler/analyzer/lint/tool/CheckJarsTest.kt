@@ -39,8 +39,8 @@ private fun kept(lint: ToolHalf<LintSettings>): List<SoftReference<*>> {
     return (kept as Map<*, *>).values.map { it as SoftReference<*> }
 }
 
-private fun forget(lint: ToolHalf<LintSettings>, reading: (() -> List<String>) -> List<String>) {
-    kept(lint).filter { softly -> reading { held(listOf(watched(softly))) }.isEmpty() }.forEach { it.clear() }
+private fun forget(directory: Path, lint: ToolHalf<LintSettings>, reading: (() -> List<String>) -> List<String>) {
+    kept(lint).filter { softly -> reading { held(directory, listOf(watched(softly))) }.isEmpty() }.forEach { it.clear() }
 }
 
 /**
@@ -92,7 +92,7 @@ class CheckJarsTest {
                 val first = Integer.getInteger(LOADS)
                 lint.lintMain(root, checks, file, SOURCE, environment = "other")
                 val second = Integer.getInteger(LOADS)
-                forget(lint) { it() }
+                forget(temporary, lint) { it() }
                 lint.lintMain(root, checks, file, SOURCE)
                 listOf(first, second, Integer.getInteger(LOADS))
             }
@@ -111,7 +111,7 @@ class CheckJarsTest {
             withLint(::Without) { lint ->
                 lint.lintMain(root, checks, file, SOURCE)
                 val first = Integer.getInteger(LOADS)
-                forget(lint) { read -> parked(FRAMES, read) }
+                forget(temporary, lint) { read -> parked(FRAMES, read) }
                 lint.lintMain(root, checks, file, SOURCE)
                 listOf(first, Integer.getInteger(LOADS))
             }
@@ -129,7 +129,7 @@ class CheckJarsTest {
             withLint(::Without) { lint ->
                 lint.lintMain(root, checks, file, SOURCE)
                 val released = lint.release(listOf("app"))
-                held(kept(lint).map(::watched)) + listOf("released $released").filter { released != 1 }
+                held(temporary, kept(lint).map(::watched)) + listOf("released $released").filter { released != 1 }
             }
 
         assertThat(held).isEmpty()

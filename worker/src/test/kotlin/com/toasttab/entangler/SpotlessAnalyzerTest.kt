@@ -32,11 +32,13 @@ import com.toasttab.entangler.analyzer.spotless.editorConfigs
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Year
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
@@ -46,7 +48,20 @@ private val LONG_LINE = "val text = \"${"a".repeat(60)}\"\n"
 private const val CONFLICTED = "<<<<<<< ours\nval one = 1\n=======\nval one = 2\n>>>>>>> theirs\n"
 private const val LIB = "/gone/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a/spotless-lib-4.12.0.jar"
 
-private val analyzer: SpotlessAnalyzer by lazy { SpotlessAnalyzer(formatted.host) }
+private class SyncedFormats(
+    directory: Path
+) {
+    val formatted: FormattedRepository by lazy { FormattedRepository(FormattedBuild(directory.resolve("formatted"), RULES)) }
+    val analyzer: SpotlessAnalyzer by lazy { SpotlessAnalyzer(formatted.host) }
+}
+
+private lateinit var syncedFormats: SyncedFormats
+
+private val formatted: FormattedRepository
+    get() = syncedFormats.formatted
+
+private val analyzer: SpotlessAnalyzer
+    get() = syncedFormats.analyzer
 
 private fun plan(relPath: String, content: String, checkout: Worktree = formatted.worktree): Plan =
     analyzer.plan(formatted.target(checkout, relPath, content))
@@ -62,35 +77,39 @@ private fun findings(relPath: String, content: String, checkout: Worktree = form
 private fun formatted(relPath: String, content: String): Formatting.Done =
     assertInstanceOf(Formatting.Done::class.java, analyzer.format(formatted.target(formatted.worktree, relPath, content)))
 
-private fun synced(lib: String, format: String, state: String): SyncedEngine {
+private fun synced(directory: Path, lib: String, format: String, state: String): SyncedEngine {
     val rootProject = """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["$lib"], "formats": [$format]}}}"""
-    return SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""", mapOf("held" to state))
+    return SyncedEngine(directory, rootProject, """{"path": ":app", "dir": "app"}""", mapOf("held" to state))
 }
 
-private fun reported(lib: String, format: String, state: String): Plan {
-    val engine = synced(lib, format, state)
+private fun reported(directory: Path, lib: String, format: String, state: String): Plan {
+    val engine = synced(directory, lib, format, state)
     return SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
 }
 
 private const val NO_FILES = """{"bytes": "", "local": [], "fetched": []}"""
 
-private fun skipReason(lib: String, format: String, state: String): String =
-    assertInstanceOf(Plan.Skip::class.java, reported(lib, format, state)).reason
+private fun skipReason(directory: Path, lib: String, format: String, state: String): String =
+    assertInstanceOf(Plan.Skip::class.java, reported(directory, lib, format, state)).reason
 
 private fun format(more: String): String =
     """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["src/**/*.kt"]}], $more}"""
 
 class SpotlessAnalyzerTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `skips any file when git cannot list builds`() {
-        val plans = unlisted(listOf("src/A.kt", "README.md"), ::SpotlessAnalyzer)
+        val plans = unlisted(temporary, listOf("src/A.kt", "README.md"), ::SpotlessAnalyzer)
 
         assertThat(plans).containsExactly(UNLISTED, UNLISTED).inOrder()
     }
 
     @Test
     fun `cannot check a format when git lacks its ratchet commit, just like the Spotless task`() {
-        val reason = skipReason("lib.jar", format(""""ratchet": "origin/gone", "steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
+        val reason =
+            skipReason(temporary, "lib.jar", format(""""ratchet": "origin/gone", "steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
 
         assertThat(reason).isEqualTo("the build has Spotless ratchet from origin/gone, which git does not have here, so Spotless's tasks fail")
     }
@@ -156,7 +175,7 @@ class SpotlessAnalyzerTest {
 
     @Test
     fun `uses the other checkout's editorconfig with the rule set built in the first checkout`() {
-        val linked = formatted.linked()
+        val linked = formatted.linked(temporary.resolve("linked"))
         linked.root.resolve(".editorconfig").writeText("root = true\n")
 
         assertThat(findings("src/main/kotlin/Wrong.kt", "class Other\n")).isEmpty()
@@ -183,7 +202,7 @@ class SpotlessAnalyzerTest {
 
     @Test
     fun `reloads the step's editorconfig when it changes`() {
-        val linked = formatted.linked()
+        val linked = formatted.linked(temporary.resolve("linked"))
         linked.root.resolve(".editorconfig").writeText("root = true\n")
         val enabled = findings("src/main/kotlin/Wrong.kt", "class Other\n", linked)
 
@@ -211,10 +230,11 @@ class SpotlessAnalyzerTest {
     @Test
     fun `skips Spotless and identifies the missing jar Gradle fetched`() {
         val steps = format(""""steps": [{"name": "ktlint", "state": "held"}]""")
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
 
-        val step = skipReason(there, steps, """{"bytes": "", "local": [], "fetched": ["/gone/ktlint-cli-1.8.0.jar"]}""")
-        val lib = skipReason(LIB, steps, """{"bytes": "", "local": [], "fetched": []}""")
+        val step =
+            skipReason(temporary.resolve("step"), there, steps, """{"bytes": "", "local": [], "fetched": ["/gone/ktlint-cli-1.8.0.jar"]}""")
+        val lib = skipReason(temporary.resolve("lib"), LIB, steps, """{"bytes": "", "local": [], "fetched": []}""")
 
         assertThat(step).isEqualTo("ktlint-cli-1.8.0.jar that Gradle fetched for Spotless is gone: run bin/entangle sync")
         assertThat(lib).isEqualTo("spotless-lib-4.12.0.jar that Gradle fetched for Spotless is gone: run bin/entangle sync")
@@ -223,9 +243,15 @@ class SpotlessAnalyzerTest {
     @Test
     fun `reports that Spotless skipped analysis because no worktree built the local rule jar`() {
         val steps = format(""""steps": [{"name": "ktlint", "state": "held"}]""")
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
 
-        val reason = skipReason(there, steps, """{"bytes": "", "local": [".editorconfig", "rules/build/libs/rules.jar"], "fetched": []}""")
+        val reason =
+            skipReason(
+                temporary.resolve("reason"),
+                there,
+                steps,
+                """{"bytes": "", "local": [".editorconfig", "rules/build/libs/rules.jar"], "fetched": []}""",
+            )
 
         assertThat(reason).isEqualTo("no worktree has built rules/build/libs/rules.jar (the sync named no task that builds it)")
     }
@@ -233,8 +259,9 @@ class SpotlessAnalyzerTest {
     @Test
     fun `reports an incomplete local rule jar as the reason Spotless skipped the run`() {
         val steps = format(""""steps": [{"name": "ktlint", "state": "held"}]""")
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
-        val engine = synced(there, steps, """{"bytes": "", "local": ["rules/build/libs/rules.jar"], "fetched": []}""")
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
+        val engine =
+            synced(temporary.resolve("engine"), there, steps, """{"bytes": "", "local": ["rules/build/libs/rules.jar"], "fetched": []}""")
         val jar = jarOf(engine.synced.main.resolve("rules/build/libs/rules.jar").also { it.parent.createDirectories() }, "a rule")
 
         val whole = SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
@@ -250,28 +277,28 @@ class SpotlessAnalyzerTest {
     fun `skips Spotless and names the format sync couldn't read`() {
         val unable = "no repository holds com.example:rules:1.0"
 
-        val reason = skipReason(LIB, format(""""steps": [], "unable": "$unable""""), """{"bytes": "", "local": [], "fetched": []}""")
+        val reason = skipReason(temporary, LIB, format(""""steps": [], "unable": "$unable""""), """{"bytes": "", "local": [], "fetched": []}""")
 
         assertThat(reason).isEqualTo("the last sync could not read the steps of Spotless's kotlin format: $unable")
     }
 
     @Test
     fun `skips Spotless for a step missing from the synced model or a non-UTF-8 format`() {
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
         val absent = format(""""steps": [{"name": "ktlint", "state": "absent"}]""")
         val latin = format(""""steps": []""").replace("UTF-8", "ISO-8859-1")
 
         assertThat(
-            skipReason(there, absent, NO_FILES)
+            skipReason(temporary.resolve("absent"), there, absent, NO_FILES)
         ).isEqualTo("the synced model does not hold the Spotless step absent: run bin/entangle sync")
-        assertThat(skipReason(there, latin, NO_FILES))
+        assertThat(skipReason(temporary.resolve("latin"), there, latin, NO_FILES))
             .isEqualTo("Spotless reads the files of its kotlin format as ISO-8859-1, and files are read as UTF-8 here")
     }
 
     @Test
     fun `skips Spotless if its tool is missing from the installation`() {
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
-        val engine = synced(there, format(""""steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
+        val engine = synced(temporary.resolve("engine"), there, format(""""steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
         engine.synced.home.tools.resolve("analyzer-spotless-tool.jar").deleteExisting()
 
         val plan = SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
@@ -281,11 +308,11 @@ class SpotlessAnalyzerTest {
 
     @Test
     fun `uses the build's line endings and reports when only line endings would change`() {
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
         val steps = """"steps": [{"name": "endWithNewline", "state": "held"}]"""
         val endings =
             listOf("MAC_CLASSIC" to "\r", "WINDOWS" to "\r\n", "UNIX" to "\n").map { (named, _) ->
-                val engine = synced(there, format(steps).replace("UNIX", named), NO_FILES)
+                val engine = synced(temporary.resolve(named), there, format(steps).replace("UNIX", named), NO_FILES)
                 val tools = ScriptedTools<SpotlessSettings>(kept = 0)
                 tools.reply = { request ->
                     val rewrite = Rewrite(request.content.replace("\n", request.settings.ending), emptyList())
@@ -307,8 +334,8 @@ class SpotlessAnalyzerTest {
 
     @Test
     fun `unreadable steps fail the run with the tool's reason and leave Spotless unable to format`() {
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
-        val engine = synced(there, format(""""steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
+        val engine = synced(temporary.resolve("engine"), there, format(""""steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
         val tools = ScriptedTools<SpotlessSettings>(kept = 0)
         tools.reply = { ToolReply(ToolOutcome.UNABLE, "ktlint: no such class", emptyList(), emptyList(), null, false) }
         val analyzer = SpotlessAnalyzer(SteeredHost(engine.host, SteeredBuild(engine.host.build), tools))
@@ -324,8 +351,8 @@ class SpotlessAnalyzerTest {
 
     @Test
     fun `Spotless declines files no format covers and explains why it cannot format skipped files`() {
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
-        val engine = synced(there, format(""""steps": [{"name": "ktlint", "state": "absent"}]"""), NO_FILES)
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
+        val engine = synced(temporary.resolve("engine"), there, format(""""steps": [{"name": "ktlint", "state": "absent"}]"""), NO_FILES)
         val analyzer = SpotlessAnalyzer(engine.host)
 
         val uncovered = analyzer.format(engine.target("docs/A.kt", "class A\n"))
@@ -337,15 +364,15 @@ class SpotlessAnalyzerTest {
 
     @Test
     fun `a file with no matching format waits for a stale build to sync and is uncovered otherwise`() {
-        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val there = temporary.resolve("spotless-lib.jar").createFile().toString()
         val formats = format(""""steps": []""")
         val rootProject = """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["$there"], "formats": [$formats]}}}"""
         val stale = """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0"}"""
         val waits =
             "a build script changed since the build was synced: whether a Spotless format covers the file is known once it is " +
                 "synced again"
-        val current = SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""")
-        val engine = SyncedEngine(rootProject, stale, runner = SyncedOnce())
+        val current = SyncedEngine(temporary.resolve("current"), rootProject, """{"path": ":app", "dir": "app"}""")
+        val engine = SyncedEngine(temporary.resolve("engine"), rootProject, stale, runner = SyncedOnce())
         engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
         val read =
             object : Build by engine.host.build {
@@ -368,5 +395,17 @@ class SpotlessAnalyzerTest {
         assertThat(waiting.sync).isTrue()
         assertThat(formatting.reason).isEqualTo(waits)
         assertThat(left).isEqualTo(Plan.NotApplicable)
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun prepare() {
+            syncedFormats = SyncedFormats(shared)
+        }
     }
 }

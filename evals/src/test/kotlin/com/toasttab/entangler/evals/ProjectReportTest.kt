@@ -19,8 +19,8 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 private val RESULTS =
     listOf(
@@ -89,7 +89,7 @@ class ProjectReportTest {
     lateinit var given: Path
 
     private fun temporary(): Path =
-        Files.createTempDirectory(given.toRealPath(), "evals")
+        given.toRealPath().resolve("evals").createDirectories()
 
     @Test
     fun `reports models, levels, failed checks, entangler's contribution and step details`() {

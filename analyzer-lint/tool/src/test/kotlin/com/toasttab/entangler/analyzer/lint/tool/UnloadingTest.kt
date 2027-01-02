@@ -38,7 +38,7 @@ class UnloadingTest {
 
         val closed = List(LOADERS) { ranAndClosed(root, checks, file) }
 
-        assertThat(held(closed)).isEmpty()
+        assertThat(held(temporary, closed)).isEmpty()
     }
 
     private fun ranAndClosed(root: Path, checks: Path, file: Path): Watched {

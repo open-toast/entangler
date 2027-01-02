@@ -22,12 +22,14 @@ import com.toasttab.entangler.analyzer.lint.lintBaseline
 import com.toasttab.entangler.engine.BaselineSlices
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.EOFException
-import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -88,8 +90,10 @@ private const val MODULE_LINT =
 
 private val FILES = listOf("Foo.kt", "Bar.kt")
 
-class BaselinesTest {
-    private val directory = Files.createTempDirectory("baselines")
+class BaselinesTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("baselines").createDirectories()
     private val baselines = BaselineSlices(directory.resolve("scratch"), Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now))
 
     @Test

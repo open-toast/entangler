@@ -23,6 +23,7 @@ import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.workspace.readCommitted
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,7 +33,9 @@ import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
 @Timeout(120)
-internal class GuidanceFailureTest : GuidanceSetup() {
+internal class GuidanceFailureTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `answers the event and reports findings once even if writing the event log fails`() {
         sync()

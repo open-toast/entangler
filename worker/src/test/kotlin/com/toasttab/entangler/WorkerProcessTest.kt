@@ -17,9 +17,9 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.log.LoggedEvent
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.net.InetAddress
@@ -53,13 +53,11 @@ private class Ended(
  * The default temporary directory can make the worker's Unix socket path too long. Use `/tmp` to keep it short.
  */
 @Timeout(120)
-class WorkerProcessTest {
-    private val installation = Files.createTempDirectory(Path.of("/tmp"), "worker").toRealPath()
-
-    @AfterEach
-    fun remove() {
-        installation.toFile().deleteRecursively()
-    }
+class WorkerProcessTest(
+    @TempDir(factory = ShortTempDir::class)
+    temporary: Path
+) {
+    private val installation = temporary.resolve("worker").createDirectories().toRealPath()
 
     private fun named(port: Int): Map<String, String> =
         mapOf("PORT" to "$port", "LOGS" to "$installation/logs", "CACHE" to "$installation/cache", "RUNTIME" to "$installation/run") +
@@ -147,7 +145,7 @@ class WorkerProcessTest {
         awaitLogged("ready pid=${process.pid()} port=$port")
         val home = homeOf(installation, named(port).mapKeys { SETTINGS + it.key })!!
 
-        val second = Worker(home, emptyMap(), WorkerLog(home.logs.resolve("worker.log"), InstantSource.system()), Never, ::monotonic).serve()
+        val second = Worker(home, emptyMap(), WorkerLog(home.logs.resolve("worker.log"), InstantSource.system()), Never, ::monotonic) {}.serve()
         val pinged = ask("ping")
         val stopping = ask("stop")
         val exit = process.waitFor()

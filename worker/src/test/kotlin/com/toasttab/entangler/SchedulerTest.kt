@@ -30,7 +30,8 @@ import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -38,6 +39,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.io.path.createDirectories
 
 private const val WARM_UP_RUNS = 3
 
@@ -96,8 +98,10 @@ private class Breaking(
     }
 }
 
-class SchedulerTest {
-    private val directory = Files.createTempDirectory("scheduler")
+class SchedulerTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("scheduler").createDirectories()
     private val worktree = Worktree(SPANS, directory, Repo(directory, Unwatched))
     private val stats = Stats(Journal(directory, "stats"), InstantSource.system()) { _, _ -> }
     private val clock = AtomicReference(Duration.ZERO)

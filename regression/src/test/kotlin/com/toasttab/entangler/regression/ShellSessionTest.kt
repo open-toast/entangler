@@ -23,7 +23,6 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
@@ -228,8 +227,10 @@ class ShellSessionTest {
     @TempDir
     lateinit var temporary: Path
 
+    private var directories = 0
+
     private fun session(): Session =
-        Session(Files.createTempDirectory(temporary.toRealPath(), "shell"))
+        Session(temporary.toRealPath().resolve("shell${directories++}").createDirectories())
 
     @Test
     fun `all session checks pass when the worker follows its advice`() {

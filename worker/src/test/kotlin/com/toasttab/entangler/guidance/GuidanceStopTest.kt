@@ -23,7 +23,6 @@ import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.harness.NOTHING
-import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees
@@ -31,6 +30,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -39,7 +40,9 @@ import kotlin.io.path.exists
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-internal class GuidanceStopTest : GuidanceSetup() {
+internal class GuidanceStopTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     @Timeout(60)
     fun `findings do not block the end of a turn if the file is deleted during analysis`() {
@@ -595,7 +598,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
     fun `names the checkout and leaves its session files untouched when wiring times out at turn end`() {
         sync()
         hook("SessionStart")
-        val there = linkedTo(synced.main).root
+        val there = linked().root
         there.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
         settle()

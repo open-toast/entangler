@@ -23,12 +23,13 @@ import com.toasttab.entangler.USER_HOME
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.harness.NOTHING
-import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertTimeoutPreemptively
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createParentDirectories
@@ -37,7 +38,9 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-internal class GuidanceSyncTest : GuidanceSetup() {
+internal class GuidanceSyncTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     @Timeout(60)
     fun `replans a waiting file when sync finishes without another session event`() {
@@ -364,7 +367,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
     @Test
     fun `explains once when a build script change queues a sync behind another checkout's sync`() {
         changeBuild()
-        val other = linkedTo(synced.main)
+        val other = linked()
         synced.report(other.root, ROOT_PROJECT, TYPED_PROJECT, emptyMap())
         other.root.resolve("gradlew").writeText(synced.main.resolve("gradlew").readText())
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")

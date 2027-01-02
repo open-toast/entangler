@@ -19,16 +19,16 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createDirectories
 
 class CycleTest {
     @TempDir
     lateinit var temporary: Path
 
     private fun fake(): FakeWorker =
-        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+        FakeWorker(temporary.toRealPath().resolve("bench").createDirectories())
 
     @Test
     fun `shows each analyzer's median across files and for each file it checked`() {

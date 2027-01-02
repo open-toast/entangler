@@ -19,12 +19,16 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 @Timeout(120)
-internal class GuidancePlanCountTest : GuidanceSetup() {
+internal class GuidancePlanCountTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `editing 5 interdependent files once each takes 30 plans by the last edit and 40 by turn end`() {
         assertThat(edits(5)).isEqualTo(30 to 40)

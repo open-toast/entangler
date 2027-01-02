@@ -19,8 +19,8 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.FileSystems
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.io.path.createDirectories
@@ -31,8 +31,10 @@ import kotlin.io.path.writeText
 private val NOTHING: Path = Path.of("/")
 
 @Timeout(120)
-class DirectoryWatcherTest {
-    private val base = Files.createTempDirectory("watched").toRealPath()
+class DirectoryWatcherTest(
+    @TempDir temporary: Path
+) {
+    private val base = temporary.resolve("watched").createDirectories().toRealPath()
     private val failures = mutableListOf<String>()
     private val watcher = DirectoryWatcher(FileSystems.getDefault().newWatchService(), true) { what, _ -> failures += what }
     private val told = LinkedBlockingQueue<Path>()
@@ -41,7 +43,6 @@ class DirectoryWatcherTest {
     @AfterEach
     fun close() {
         watcher.close()
-        base.toFile().deleteRecursively()
     }
 
     private fun awaited(entry: Path): Path {

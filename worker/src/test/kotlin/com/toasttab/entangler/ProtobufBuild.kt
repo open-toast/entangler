@@ -24,7 +24,6 @@ import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
 import kotlinx.serialization.json.JsonObject
 import org.gradle.testkit.runner.GradleRunner
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
@@ -38,18 +37,24 @@ internal const val STANDARD_RULES = "version: v2\nlint:\n  use:\n    - STANDARD\
 internal fun protobuf(name: String, message: String = "Item"): String =
     "syntax = \"proto3\";\n\npackage acme.$name.v1;\n\nmessage $message {\n  string name = 1;\n}\n"
 
-internal val bufRepository: Path by lazy {
-    val repository = Files.createTempDirectory("buf-repository").toRealPath()
+private fun bufRepositoryAt(directory: Path): Path {
+    val repository = directory.createDirectories().toRealPath()
     val exe = Path.of(System.getProperty("entangler.bufExe"))
     publish(repository, "build.buf", "buf", BUF_VERSION, exe, emptyList(), exe.name)
-    val configuration = Files.createTempFile("buf-configuration", ".yaml")
+    val configuration = repository.resolve("buf-configuration.yaml")
     configuration.writeText(STANDARD_RULES)
     publish(repository, "com.example", "buf-configuration", "1", configuration, emptyList(), "buf-configuration-1.yaml")
-    repository
+    return repository
 }
 
-internal class ProtobufBuild {
-    val root: Path = Files.createTempDirectory("protobuf").toRealPath()
+internal class ProtobufBuild(
+    directory: Path
+) {
+    val base: Path = directory.createDirectories().toRealPath()
+
+    val bufRepository: Path = bufRepositoryAt(base.resolve("buf-repository"))
+
+    val root: Path = base.resolve("protobuf").createDirectories()
 
     val reported: Path = root.resolve("reported")
 
@@ -134,8 +139,10 @@ internal class ProtobufBuild {
         parseObject(reported.resolve("shared/spotless/$id.json").readText())!!
 }
 
-internal class ProtobufRepository {
-    val build = ProtobufBuild()
+internal class ProtobufRepository(
+    directory: Path
+) {
+    val build = ProtobufBuild(directory)
     val worktree = Worktree(SPANS, build.root, Repo(build.root, Unwatched))
     val host: AnalyzerHost
 
@@ -143,11 +150,11 @@ internal class ProtobufRepository {
         build.sync().build()
         commitSynced(build.root)
         build.root.resolve("$EXTRACTED/acme/shared/v1").createDirectories().resolve("shared.proto").writeText(protobuf("shared", "Shared"))
-        host = hostOf(worktree)
+        host = hostOf(build.base, worktree)
     }
 
-    fun linked(): Worktree =
-        linkedTo(build.root)
+    fun linked(directory: Path): Worktree =
+        linkedTo(directory, build.root)
 
     fun target(relPath: String, content: String, checkout: Worktree = worktree): Target =
         Target(checkout, relPath, content)
@@ -160,5 +167,3 @@ internal class ProtobufRepository {
 }
 
 internal const val EXTRACTED = "service/build/extracted-include-protos/main"
-
-internal val protobufRepository: ProtobufRepository by lazy { ProtobufRepository() }

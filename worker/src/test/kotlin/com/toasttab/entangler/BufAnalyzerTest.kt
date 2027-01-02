@@ -30,17 +30,31 @@ import com.toasttab.entangler.analyzer.buf.BufAnalyzer
 import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createFile
 import kotlin.io.path.writeText
 
 private val PROJECTS = listOf("service", "local", "schema")
 
-private val repository: ProtobufRepository by lazy { protobufRepository }
-private val analyzer: BufAnalyzer by lazy { BufAnalyzer(repository.host) }
+private class SyncedProtobuf(
+    directory: Path
+) {
+    val repository: ProtobufRepository by lazy { ProtobufRepository(directory.resolve("protobuf")) }
+    val analyzer: BufAnalyzer by lazy { BufAnalyzer(repository.host) }
+}
+
+private lateinit var synced: SyncedProtobuf
+
+private val repository: ProtobufRepository
+    get() = synced.repository
+
+private val analyzer: BufAnalyzer
+    get() = synced.analyzer
 
 private fun analysis(relPath: String, content: String, checkout: Worktree = repository.worktree): Verdict =
     assertInstanceOf(Plan.Run::class.java, analyzer.plan(repository.target(relPath, content, checkout))).body()
@@ -52,16 +66,16 @@ private fun unformatted(name: String, message: String = "Item"): String =
     protobuf(name, message).replace("message $message {\n  string name = 1;\n}", "message  $message {   string name=1; }")
 
 private const val PROTO_FILE = "app/item.proto"
-private val fetchedBuf: Path = Files.createTempFile("buf", ".exe")
 
 private class Scripted(
+    directory: Path,
     exe: Path,
     more: String,
     var git: (() -> Printed)? = null,
     ran: (List<String>) -> Printed
 ) {
     private val app = """{"path": ":app", "dir": "app", "sections": {"buf": {"dir": "app", "exe": "$exe"$more}}}"""
-    private val engine = SyncedEngine("""{"path": ":", "dir": ""}""", app)
+    private val engine = SyncedEngine(directory, """{"path": ":", "dir": ""}""", app)
     private val host =
         object : Host by engine.host {
             override val processes =
@@ -86,18 +100,22 @@ private class Scripted(
 private fun ended(exit: Int, errors: String): Printed =
     Printed(exit, ByteArray(0), errors)
 
-class BufAnalyzerTest {
+class BufAnalyzerTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val fetchedBuf: Path = temporary.resolve("buf.exe").createFile()
+
     @Test
     fun `if git cannot list builds, skips only protobuf files`() {
-        val plans = unlisted(listOf("app/src/main/proto/item.proto", "app/src/main/kotlin/A.kt"), ::BufAnalyzer)
+        val plans = unlisted(temporary, listOf("app/src/main/proto/item.proto", "app/src/main/kotlin/A.kt"), ::BufAnalyzer)
 
         assertThat(plans).containsExactly(UNLISTED, "NotApplicable").inOrder()
     }
 
     @Test
     fun `skips buf and suggests syncing if the Gradle-fetched executable or configured file is missing`() {
-        val gone = Scripted(fetchedBuf.resolveSibling("gone.exe"), "") { ended(0, "") }.plan()
-        val unconfigured = Scripted(fetchedBuf, """, "config": "config/buf.yaml"""") { ended(0, "") }.plan()
+        val gone = Scripted(temporary.resolve("gone"), fetchedBuf.resolveSibling("gone.exe"), "") { ended(0, "") }.plan()
+        val unconfigured = Scripted(temporary.resolve("unconfigured"), fetchedBuf, """, "config": "config/buf.yaml"""") { ended(0, "") }.plan()
 
         assertThat(assertInstanceOf(Plan.Skip::class.java, gone).reason).isEqualTo("the buf that Gradle fetched is gone: run bin/entangle sync")
         assertThat(assertInstanceOf(Plan.Skip::class.java, unconfigured).reason).isEqualTo("config/buf.yaml is gone: run bin/entangle sync")
@@ -105,9 +123,9 @@ class BufAnalyzerTest {
 
     @Test
     fun `fails the run and reports the reason if buf times out or exits with an error`() {
-        val slow = Scripted(fetchedBuf, "") { ended(TIMED_OUT, "") }
-        val broken = Scripted(fetchedBuf, "") { ended(1, "\nFailure: no .proto files were targeted\nmore\n") }
-        val silent = Scripted(fetchedBuf, "") { ended(3, "") }
+        val slow = Scripted(temporary.resolve("slow"), fetchedBuf, "") { ended(TIMED_OUT, "") }
+        val broken = Scripted(temporary.resolve("broken"), fetchedBuf, "") { ended(1, "\nFailure: no .proto files were targeted\nmore\n") }
+        val silent = Scripted(temporary.resolve("silent"), fetchedBuf, "") { ended(3, "") }
 
         val notes = listOf(slow, broken, silent).map { assertInstanceOf(Plan.Run::class.java, it.plan()).body() }
 
@@ -124,7 +142,7 @@ class BufAnalyzerTest {
     @Test
     fun `reports no result and caches nothing if git cannot list buf inputs`() {
         val listed = "git did not list the files buf reads with the file: git ls-files "
-        val scripted = Scripted(fetchedBuf, """, "format": true""") { ended(0, "") }
+        val scripted = Scripted(temporary.resolve("scripted"), fetchedBuf, """, "format": true""") { ended(0, "") }
         val silences =
             listOf<() -> Printed>(
                 { ended(TIMED_OUT, "") },
@@ -156,7 +174,10 @@ class BufAnalyzerTest {
 
     @Test
     fun `if buf lints but cannot format, the run fails and formatting reports the failure`() {
-        val formats = Scripted(fetchedBuf, """, "format": true""") { command -> if ("format" in command) ended(TIMED_OUT, "") else ended(0, "") }
+        val formats =
+            Scripted(temporary.resolve("formats"), fetchedBuf, """, "format": true""") { command ->
+                if ("format" in command) ended(TIMED_OUT, "") else ended(0, "")
+            }
 
         val verdict = assertInstanceOf(Plan.Run::class.java, formats.plan()).body()
         val formatting = assertInstanceOf(Formatting.Unable::class.java, formats.format())
@@ -257,7 +278,7 @@ class BufAnalyzerTest {
 
     @Test
     fun `Spotless's buf step leaves formatted content alone regardless of the file on disk`() {
-        val linked = repository.linked()
+        val linked = repository.linked(temporary.resolve("linked"))
         val item = repository.item("service")
         linked.root.resolve(item).writeText(unformatted("service", "Other"))
         val checked =
@@ -288,10 +309,11 @@ class BufAnalyzerTest {
 
     @Test
     fun `doesn't pass protobuf that buf can lint but can't format`() {
-        val buf = Files.createTempFile("buf", ".sh")
+        val buf = temporary.resolve("buf.sh")
         buf.writeText("#!/bin/sh\ncat > /dev/null\n[ \"${'$'}1\" = lint ] || { echo 'no formatter here' >&2; exit 1; }\n")
         val engine =
             SyncedEngine(
+                temporary.resolve("engine"),
                 """{"path": ":", "dir": "", "script": "build.gradle"}""",
                 """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {"buf": {"dir": "app", "exe": "$buf", "format": true}}}"""
             )
@@ -305,7 +327,7 @@ class BufAnalyzerTest {
 
     @Test
     fun `waits for sync when the buf config used to build the workspace changes`() {
-        val linked = repository.linked()
+        val linked = repository.linked(temporary.resolve("linked"))
         linked.root.resolve("local/buf.yaml").writeText(STANDARD_RULES.replace("STANDARD", "MINIMAL"))
         val plan = analyzer.plan(repository.target(repository.item("local"), protobuf("local"), linked))
 
@@ -314,11 +336,23 @@ class BufAnalyzerTest {
 
     @Test
     fun `with only the buf plugin, lint uses the checkout's current buf config`() {
-        val linked = repository.linked()
+        val linked = repository.linked(temporary.resolve("linked"))
         linked.root.resolve("schema/buf.yaml").writeText("version: v2\nlint:\n  use:\n    - MINIMAL\n")
         val lowercase = protobuf("schema").replace("message Item", "message item")
 
         assertThat(analysis(repository.item("schema"), lowercase, linked).findings).isEmpty()
         assertThat(findings(repository.item("schema"), lowercase).map { it.rule }).containsExactly("MESSAGE_PASCAL_CASE")
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun prepare() {
+            synced = SyncedProtobuf(shared)
+        }
     }
 }

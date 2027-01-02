@@ -24,7 +24,9 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.detekt.settings.compiledAs
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -32,7 +34,6 @@ import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.writeText
 
-private val work = Files.createTempDirectory("withheld")
 private val library = Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toString()
 
 private const val BOOK = "package lib\n\nclass Book : Mid() {\n    fun pages(): Int = 3\n}\n"
@@ -56,7 +57,7 @@ private val titled =
         "Rootless.kt" to "fun rootless(): Int = 1\n",
     )
 
-private fun compiled(into: String, files: List<Pair<String, String>>): Path {
+private fun compiled(work: Path, into: String, files: List<Pair<String, String>>): Path {
     val written =
         files.map { (name, content) ->
             work.resolve("$into-src/$name").also { it.parent.createDirectories() }.also { it.writeText(content) }
@@ -67,14 +68,20 @@ private fun compiled(into: String, files: List<Pair<String, String>>): Path {
     return directory
 }
 
-private val classes: Path by lazy { compiled("classes", shelved) }
-private val config: Path by lazy { work.resolve("detekt.yml").also { it.writeText("") } }
+private class CompiledShelf(
+    val work: Path
+) {
+    val classes: Path by lazy { compiled(work, "classes", shelved) }
+    val config: Path by lazy { work.resolve("detekt.yml").also { it.writeText("") } }
+}
+
+private lateinit var compiled: CompiledShelf
 
 private fun asked(content: String, withheld: List<String>, beside: List<DetektSource> = emptyList()): ToolRequest<DetektSettings> =
     ToolRequest(
-        path = work.resolve("app/src/main/kotlin/app/Reader.kt").toString(),
+        path = compiled.work.resolve("app/src/main/kotlin/app/Reader.kt").toString(),
         content = "package app\n\n$content\n",
-        checkout = work.toString(),
+        checkout = compiled.work.toString(),
         environment = "withheld",
         limit = 4,
         settings =
@@ -83,11 +90,11 @@ private fun asked(content: String, withheld: List<String>, beside: List<DetektSo
             errorsOnly = false,
             own = emptyList(),
             beside = beside,
-            configs = listOf(config.toString()),
+            configs = listOf(compiled.config.toString()),
             buildUponDefaultConfig = true,
             plugins = emptyList(),
             pluginsName = "none",
-            classpath = listOf(classes.toString(), library),
+            classpath = listOf(compiled.classes.toString(), library),
             friends = emptyList(),
             jvmTarget = "21",
             compiler = DetektCompiler.PLAIN,
@@ -163,7 +170,7 @@ class WithheldTest {
 
     @Test
     fun `predicted classes match compiler output across file names and explicit JVM names`() {
-        val made = compiled("titled", titled)
+        val made = compiled(shared, "titled", titled)
         val expected =
             titled.flatMap { (name, content) ->
                 compiledAs(name, content, setOf("Upper").filter { "class $it" in content }.toSet())
@@ -179,5 +186,17 @@ class WithheldTest {
             }
 
         assertThat(found).containsExactlyElementsIn(expected)
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun compile() {
+            compiled = CompiledShelf(shared)
+        }
     }
 }

@@ -18,6 +18,8 @@ package com.toasttab.entangler.sync
 import com.google.common.truth.Truth.assertThat
 import org.gradle.api.DefaultTask
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 class Marked : SectionReader {
     override val id: String = "marked"
@@ -40,8 +42,10 @@ class Marked : SectionReader {
 
 abstract class MarkingTask : DefaultTask()
 
-class SectionReaderTest {
-    private val checkout = Checkout()
+class SectionReaderTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary)
     private val project = checkout.project
 
     @Test

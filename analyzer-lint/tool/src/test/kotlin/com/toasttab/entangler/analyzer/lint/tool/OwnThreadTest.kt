@@ -39,6 +39,6 @@ class OwnThreadTest {
             half.lint(root, checks, file, "MAIN")
         }
 
-        assertThat(held(made)).isEmpty()
+        assertThat(held(temporary, made)).isEmpty()
     }
 }

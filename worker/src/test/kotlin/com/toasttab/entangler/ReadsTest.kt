@@ -27,10 +27,12 @@ import com.toasttab.entangler.analyzer.lint.LintAnalyzer
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -145,6 +147,7 @@ private val SYNC_READS =
     )
 
 private fun wide(
+    directory: Path,
     also: List<String> = emptyList(),
     apart: List<String> = emptyList(),
     lenders: List<String> = emptyList(),
@@ -154,6 +157,7 @@ private fun wide(
 ): WideBuild {
     val build =
         WideBuild(
+            directory,
             jars = 2,
             modules = 2,
             files = 2,
@@ -172,9 +176,12 @@ private fun wide(
 }
 
 class ReadsTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `typed detekt reports every input that affects planning and excludes sources off the classpath`() {
-        val build = wide()
+        val build = wide(temporary)
         val target = build.target(build.sources.first(), build.content(1))
 
         val tried = tried(build.detekt, target, ADDED)
@@ -188,7 +195,7 @@ class ReadsTest {
 
     @Test
     fun `detekt without type resolution tracks every plan input and ignores unrelated sources`() {
-        val tool = Files.createTempFile("detekt-cli", ".jar")
+        val tool = temporary.resolve("detekt-cli.jar").createFile()
         val task =
             """{"name": "detekt", "checked": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml",
                 "sources": [{"path": "app/src"}]}"""
@@ -196,7 +203,7 @@ class ReadsTest {
             """{"path": ":app", "dir": "app", "script": "app/build.gradle",
                 "sections": {"detekt": {"version": "2.0.0", "classpath": ["$tool"], "pluginClasspath": ["rules/build/libs/rules.jar"],
                     "tasks": [$task]}}}"""
-        val engine = SyncedEngine("""{"path": ":", "dir": ""}""", app)
+        val engine = SyncedEngine(temporary.resolve("engine"), """{"path": ":", "dir": ""}""", app)
         val root = engine.synced.main
         jarOf(root.resolve("rules/build/libs/rules.jar").also { it.parent.createDirectories() }, "a rule")
         root.resolve("config").createDirectories().resolve("detekt.yml").writeText("style:\n")
@@ -216,7 +223,7 @@ class ReadsTest {
 
     @Test
     fun `lint tracks every plan input and ignores sources in modules outside the compile classpath`() {
-        val build = wide()
+        val build = wide(temporary)
         val target = build.target(build.sources.first(), build.content(1))
 
         val tried = tried(build.lint, target, ADDED)
@@ -238,14 +245,14 @@ class ReadsTest {
 
     @Test
     fun `Spotless tracks every plan input and ignores unrelated sources`() {
-        val lib = Files.createTempFile("spotless-lib", ".jar").toString()
+        val lib = temporary.resolve("spotless-lib.jar").createFile().toString()
         val format =
             """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["**/*.kt"]}],
                 "steps": [{"name": "ktlint", "state": "held"}]}"""
         val spotless = """{"spotless": {"lib": ["$lib"], "formats": [$format]}}"""
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": $spotless}"""
         val state = """{"bytes": "", "local": ["config/header.txt", "rules/build/libs/rules.jar"], "fetched": []}"""
-        val engine = SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""", mapOf("held" to state))
+        val engine = SyncedEngine(temporary.resolve("engine"), rootProject, """{"path": ":app", "dir": "app"}""", mapOf("held" to state))
         val root = engine.synced.main
         jarOf(root.resolve("rules/build/libs/rules.jar").also { it.parent.createDirectories() }, "a rule")
         root.resolve("config").createDirectories().resolve("header.txt").writeText("// header\n")
@@ -264,7 +271,7 @@ class ReadsTest {
 
     @Test
     fun `ratcheted Spotless tracks every plan input and ignores unrelated files in the same directory`() {
-        val lib = Files.createTempFile("spotless-lib", ".jar").toString()
+        val lib = temporary.resolve("spotless-lib.jar").createFile().toString()
         val format =
             """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["**/*.kt"]}],
                 "ratchet": "HEAD", "steps": [{"name": "ktlint", "state": "held"}]}"""
@@ -272,6 +279,7 @@ class ReadsTest {
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": $spotless}"""
         val engine =
             SyncedEngine(
+                temporary.resolve("engine"),
                 rootProject,
                 """{"path": ":app", "dir": "app"}""",
                 mapOf("held" to """{"bytes": "", "local": [], "fetched": []}""")
@@ -296,9 +304,9 @@ class ReadsTest {
 
     @Test
     fun `buf tracks every plan input and ignores non-protobuf files`() {
-        val exe = Files.createTempFile("buf", ".exe")
+        val exe = temporary.resolve("buf.exe").createFile()
         val app = """{"path": ":app", "dir": "app", "sections": {"buf": {"dir": "app", "exe": "$exe", "config": "config/buf.yaml"}}}"""
-        val engine = SyncedEngine("""{"path": ":", "dir": ""}""", app)
+        val engine = SyncedEngine(temporary.resolve("engine"), """{"path": ":", "dir": ""}""", app)
         val root = engine.synced.main
         root.resolve("config").createDirectories().resolve("buf.yaml").writeText("version: v2\n")
         root.resolve("app").createDirectories().resolve("other.proto").writeText("syntax = \"proto3\";\n")
@@ -318,7 +326,7 @@ class ReadsTest {
 
     @Test
     fun `detekt with type resolution and lint track missing compile inputs from sync even outside all modules`() {
-        val build = wide(also = listOf("generated/extra"))
+        val build = wide(temporary, also = listOf("generated/extra"))
         val target = build.target(build.sources.first(), build.content(1))
 
         val tried = tried(build.detekt, target, listOf("generated/extra/Added.class"))
@@ -330,7 +338,7 @@ class ReadsTest {
 
     @Test
     fun `detekt with type resolution and lint track files in compile dependency modules and skip unrelated modules`() {
-        val build = wide(also = listOf("extra/build/made"), apart = listOf("extra"))
+        val build = wide(temporary, also = listOf("extra/build/made"), apart = listOf("extra"))
         build.root.resolve("extra/build/made/extra").createDirectories().resolve("Made.class").writeText("class")
         val target = build.target(build.sources.first(), build.content(1))
         val other = "extra/src/main/kotlin/extra/Other.kt"
@@ -343,7 +351,7 @@ class ReadsTest {
 
     @Test
     fun `the lint plan reads a test fixtures dependency's source even without a compile timestamp`() {
-        val build = wide(lenders = listOf("lender"))
+        val build = wide(temporary, lenders = listOf("lender"))
         val target = build.target(build.sources.first(), build.content(1))
         val fixture = "lender/src/testFixtures/kotlin/lender/Added.kt"
 
@@ -356,7 +364,7 @@ class ReadsTest {
 
     @Test
     fun `the typed detekt plan reads an unbuilt class used only by another variant`() {
-        val build = wide(unbuilt = listOf("only"), release = listOf("only/build/classes/kotlin/main"))
+        val build = wide(temporary, unbuilt = listOf("only"), release = listOf("only/build/classes/kotlin/main"))
         val target = build.target(build.sources.first(), build.content(1))
         val built = "only/build/classes/kotlin/main/only/Added.class"
 
@@ -370,7 +378,11 @@ class ReadsTest {
     @Test
     fun `typed detekt and lint plans ignore classes added only to another variant's lint model classpath`() {
         val build =
-            wide(unbuilt = listOf("only"), variants = """{"from": "debug", "main": {"Release": {"lacks": [], "has": ["project::only"]}}}""")
+            wide(
+                temporary,
+                unbuilt = listOf("only"),
+                variants = """{"from": "debug", "main": {"Release": {"lacks": [], "has": ["project::only"]}}}""",
+            )
         val target = build.target(build.sources.first(), build.content(1))
         val built = "only/build/classes/kotlin/main/only/Added.class"
         val release = { checkNotNull(build.host.build.classpath(build.synced.worktree, "app", "src/main", "Release")).stamp }
@@ -385,7 +397,7 @@ class ReadsTest {
 
     @Test
     fun `class directories in another checkout match any file, otherwise only classpath modules match`() {
-        val build = wide()
+        val build = wide(temporary)
         val classpath = checkNotNull(build.host.build.classpath(build.synced.worktree, "app", "src/main"))
         val lent = classpath.copy(entries = classpath.entries + build.synced.base.resolve("elsewhere/lib1/build/classes/kotlin/main"))
         val wiring = build.host.build.wiring(build.synced.worktree)
@@ -398,14 +410,19 @@ class ReadsTest {
 
     @Test
     fun `root and unsupported files need no other sources except unlinted scripts that depend on sync inputs`() {
-        val tool = Files.createTempFile("detekt-cli", ".jar")
-        val jar = Files.createTempFile("lint-gradle", ".jar")
+        val tool = temporary.resolve("detekt-cli.jar").createFile()
+        val jar = temporary.resolve("lint-gradle.jar").createFile()
         val task = """{"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "src"}]}"""
         val lint = """"lint": {"agp": "9.5.1", "classpath": ["$jar"]}"""
         val top =
             """{"path": ":", "dir": "", "script": "build.gradle",
                 "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$tool"], "tasks": [$task]}, $lint}}"""
-        val engine = SyncedEngine(top, """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {$lint}}""")
+        val engine =
+            SyncedEngine(
+                temporary.resolve("engine"),
+                top,
+                """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {$lint}}""",
+            )
         val root = engine.synced.main
         root.resolve("build.gradle").writeText("// root\n")
         root.resolve("app/src").createDirectories().resolve("B.kt").writeText("class B\n")

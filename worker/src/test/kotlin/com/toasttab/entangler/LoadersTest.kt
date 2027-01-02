@@ -24,20 +24,23 @@ import com.toasttab.entangler.probe.ProbeSettings
 import com.toasttab.entangler.probe.Unclosable
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.io.path.createDirectories
 import kotlin.io.path.outputStream
 
 private const val THREADS = 8
 private const val USER = "probe"
 private val SERVICE = "META-INF/services/${ToolHalf::class.java.name}"
 
-class LoadersTest {
-    private val directory = Files.createTempDirectory("loaders")
+class LoadersTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val directory = temporary.resolve("loaders").createDirectories()
     private val loaders = Loaders(ProbeSettings::class.java)
 
     private fun used(name: String, jars: List<Path> = listOf(jar(name))): ToolHalf<ProbeSettings> =
@@ -177,7 +180,7 @@ class LoadersTest {
 
     @Test
     fun `host spares loaders in every pool it handed out`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val host = hostOver(synced.home, synced.worktree)
         val pools = List(2) { host.pool(ProbeSettings::class.java) }
         pools.forEach { pool -> pool.ask(USER, "a", listOf(jar("a"))) {} }
@@ -188,7 +191,7 @@ class LoadersTest {
 
     @Test
     fun `the host closes idle loaders in every pool it handed out`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val host = hostOver(synced.home, synced.worktree)
         val pools = List(2) { host.pool(ProbeSettings::class.java) }
         pools.forEach { pool -> pool.ask(USER, "a", listOf(jar("a"))) {} }

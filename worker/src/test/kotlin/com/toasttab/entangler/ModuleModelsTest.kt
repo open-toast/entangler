@@ -40,6 +40,7 @@ import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -51,6 +52,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -77,6 +79,7 @@ private val AT_REST = InstantSource { Instant.now().plus(LATER) }
 private const val FIXTURES = ":@@:app::debug::testFixtures"
 
 private class Checkout(
+    private val directory: Path,
     libraries: String = "",
     compiles: String = "",
     generates: String = "",
@@ -85,7 +88,7 @@ private class Checkout(
     used: String = "",
     plain: String = ""
 ) {
-    val root: Path = Files.createTempDirectory("module-models").toRealPath()
+    val root: Path = directory.resolve("module-models").createDirectories().toRealPath()
     val worktree = Worktree(SPANS, root, Repo(root, Unwatched))
     val added: Path = file("external/added.jar", COMPILED)
     val shipped: Path = file("external/later/lint.jar", COMPILED)
@@ -180,7 +183,7 @@ private class Checkout(
     }
 
     fun other(name: String = "other"): Path {
-        val other = Files.createTempDirectory("module-models-$name").toRealPath()
+        val other = directory.resolve("module-models-$name").createDirectories().toRealPath()
         other.resolve(".git").createDirectories()
         root.resolve(".git/worktrees/$name").createDirectories().resolve("gitdir").writeText("$other/.git\n")
         return other
@@ -252,9 +255,12 @@ private fun looked(block: () -> Unit): Int =
     }
 
 class ModuleModelsTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `uses the module's build jars on the classpath`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
 
         assertThat(checkout.entries())
             .containsExactly(
@@ -270,8 +276,8 @@ class ModuleModelsTest {
 
     @Test
     fun `reads the module type, input manifests and merged manifest path from the lint model`() {
-        val library = Checkout()
-        val application = Checkout()
+        val library = Checkout(temporary.resolve("library"))
+        val application = Checkout(temporary.resolve("application"))
         val manifests = "src/main/AndroidManifest.xml:src/debug/AndroidManifest.xml:/elsewhere/AndroidManifest.xml"
         application.model(
             "debug",
@@ -294,7 +300,7 @@ class ModuleModelsTest {
 
     @Test
     fun `a plain JVM library in the lint model is non-Android and has no manifest`() {
-        val plain = Checkout()
+        val plain = Checkout(temporary)
         plain.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
@@ -308,7 +314,8 @@ class ModuleModelsTest {
 
     @Test
     fun `puts synced libraries first on the classpath for a build script newer than the model`() {
-        val checkout = Checkout(""""libraries": {"main": ["project::plain", "project::extra", "ADDED", "/gone/missing.jar"], "test": []}, """)
+        val checkout =
+            Checkout(temporary, """"libraries": {"main": ["project::plain", "project::extra", "ADDED", "/gone/missing.jar"], "test": []}, """)
 
         assertThat(checkout.entries().take(2)).containsExactly("extra/build/libs/extra.jar", "external/added.jar").inOrder()
         assertThat(checkout.entries()).containsAtLeast("external/external.jar", "app/build/classes")
@@ -317,7 +324,7 @@ class ModuleModelsTest {
 
     @Test
     fun `adds test fixtures found during sync to the classpath from the build output directory`() {
-        val checkout = Checkout(""""libraries": {"main": ["fixtures::extra", "fixtures::plain"], "test": []}, """)
+        val checkout = Checkout(temporary, """"libraries": {"main": ["fixtures::extra", "fixtures::plain"], "test": []}, """)
         checkout.file("extra/build/classesTestFixtures/Fixture.class", COMPILED)
 
         assertThat(checkout.entries()).contains("extra/build/classesTestFixtures")
@@ -326,7 +333,7 @@ class ModuleModelsTest {
 
     @Test
     fun `without a lint model, sources use their own module's compiled test fixtures for the variant`() {
-        val checkout = Checkout(""""libraries": {"behaviorTest": ["fixtures::app"]}, """)
+        val checkout = Checkout(temporary, """"libraries": {"behaviorTest": ["fixtures::app"]}, """)
         checkout.tested()
         val sources = checkout.root.resolve("app/src/testFixtures/kotlin").createDirectories()
 
@@ -344,8 +351,8 @@ class ModuleModelsTest {
 
     @Test
     fun `uses compile task friends for internal access when no lint model covers the source set`() {
-        fun friends(more: String): List<String> {
-            val checkout = Checkout(""""libraries": {"behaviorTest": ["fixtures::app"]}, """, more = more)
+        fun friends(name: String, more: String): List<String> {
+            val checkout = Checkout(temporary.resolve(name), """"libraries": {"behaviorTest": ["fixtures::app"]}, """, more = more)
             checkout.tested()
             checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
             return checkout.find("src/behaviorTest")!!.friends.map { checkout.root.relativize(it).toString() }
@@ -354,11 +361,13 @@ class ModuleModelsTest {
         val main = "app/build/jar/debug/classes.jar"
         val fixtures = "app/build/jar/debugTestFixtures/fixtures.jar"
 
-        val both = friends(""", "friends": {"compileDebugBehaviorTestKotlin": ["$main", "$fixtures"]}$offered""")
-        val mainOnly = friends(""", "friends": {"compileDebugBehaviorTestKotlin": ["$main"]}$offered""")
-        val fixturesOnly = friends(""", "friends": {"compileDebugBehaviorTestKotlin": ["app/build/out/debugTestFixtures/classes"]}""")
-        val neither = friends(""", "friends": {"compileDebugBehaviorTestKotlin": [], "compileDebugUnitTestKotlin": ["$main"]}$offered""")
-        val unsynced = friends(offered)
+        val both = friends("both", """, "friends": {"compileDebugBehaviorTestKotlin": ["$main", "$fixtures"]}$offered""")
+        val mainOnly = friends("mainOnly", """, "friends": {"compileDebugBehaviorTestKotlin": ["$main"]}$offered""")
+        val fixturesOnly =
+            friends("fixturesOnly", """, "friends": {"compileDebugBehaviorTestKotlin": ["app/build/out/debugTestFixtures/classes"]}""")
+        val neither =
+            friends("neither", """, "friends": {"compileDebugBehaviorTestKotlin": [], "compileDebugUnitTestKotlin": ["$main"]}$offered""")
+        val unsynced = friends("unsynced", offered)
 
         assertThat(both).containsExactly("app/build/classes", "app/build/out/debugTestFixtures/classes").inOrder()
         assertThat(mainOnly).containsExactly("app/build/classes")
@@ -370,10 +379,10 @@ class ModuleModelsTest {
     @Test
     fun `unit tests can access internal test fixtures when the compile task lists them as friends`() {
         val named = """, "friends": {"compileDebugUnitTestKotlin": ["app/build/classes", "app/build/out/debugTestFixtures/classes"]}"""
-        val checkout = Checkout(more = named)
+        val checkout = Checkout(temporary.resolve("checkout"), more = named)
         checkout.tested(FIXTURES)
         val fixtures = checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED).parent
-        val before = Checkout()
+        val before = Checkout(temporary.resolve("before"))
         before.tested(FIXTURES)
         before.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
 
@@ -390,7 +399,7 @@ class ModuleModelsTest {
             val task = """"task": "generateDebugRFile", "variant": "debug""""
             val own = """"resources": {"app/build/r/debug/R.jar": {$task, "transitive": $transitive}}, """
             val used = """"resources": {"lib/build/jar/debug/R.jar": {$task}}, """
-            val checkout = Checkout(own, used = used)
+            val checkout = Checkout(temporary.resolve("$transitive"), own, used = used)
             checkout.model(
                 "debug",
                 """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin" resDirectories="src/main/res:src/debug/res"/></sourceProviders>
@@ -415,7 +424,7 @@ class ModuleModelsTest {
 
     @Test
     fun `rebuilding a resource class changes the compiler session key`() {
-        val checkout = Checkout(""""resources": {"app/build/r/debug/R.jar": {"task": "generateDebugRFile", "variant": "debug"}}, """)
+        val checkout = Checkout(temporary, """"resources": {"app/build/r/debug/R.jar": {"task": "generateDebugRFile", "variant": "debug"}}, """)
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
@@ -432,7 +441,7 @@ class ModuleModelsTest {
 
     private fun usingJvmFixtures(): Checkout {
         val compiles = """"compiles": ["compileKotlin", "compileTestFixturesKotlin"]"""
-        val checkout = Checkout(plain = """, $compiles, "fixtures": [["plain/build/libs/plain-test-fixtures.jar"]]""")
+        val checkout = Checkout(temporary, plain = """, $compiles, "fixtures": [["plain/build/libs/plain-test-fixtures.jar"]]""")
         checkout.model(
             "debugUnitTest",
             """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" unitTest="true"/></testSourceProviders><artifact type="UNIT_TEST"/>""",
@@ -490,7 +499,8 @@ class ModuleModelsTest {
 
     @Test
     fun `without a lint model, a source set uses its own classes or is reported unbuilt if they are missing`() {
-        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestJavaWithJavac"""")
+        val checkout =
+            Checkout(temporary.resolve("checkout"), """"libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestJavaWithJavac"""")
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
@@ -511,12 +521,12 @@ class ModuleModelsTest {
         assertThat(before.unbuilt).containsExactly(named)
         assertThat(after.unbuilt).isEmpty()
         assertThat(after.entries).contains(classes)
-        assertThat(Checkout(""""libraries": {"behaviorTest": []}, """).find("src/behaviorTest")!!.unbuilt).isEmpty()
+        assertThat(Checkout(temporary.resolve("other"), """"libraries": {"behaviorTest": []}, """).find("src/behaviorTest")!!.unbuilt).isEmpty()
     }
 
     @Test
     fun `without a lint model, uses java and kotlin source roots when the file path matches its package`() {
-        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""")
+        val checkout = Checkout(temporary, """"libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""")
         val kotlin = checkout.root.resolve("app/src/behaviorTest/kotlin").createDirectories()
         val java = checkout.root.resolve("app/src/behaviorTest/java").createDirectories()
         checkout.root.resolve("app/src/behaviorTest/effects").createDirectories()
@@ -540,7 +550,7 @@ class ModuleModelsTest {
     fun `uses synced compile task source directories of any name when no lint model covers the source set`() {
         val read = listOf("app/src/behaviorTest/scenarios", "app/build/made/suite", "/elsewhere/shared").joinToString { "\"$it\"" }
         val sources = """, "sources": {"compileDebugBehaviorTestKotlin": [$read]}"""
-        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""", more = sources)
+        val checkout = Checkout(temporary, """"libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""", more = sources)
         val scenarios = checkout.root.resolve("app/src/behaviorTest/scenarios").createDirectories()
         val kotlin = checkout.root.resolve("app/src/behaviorTest/kotlin").createDirectories()
         val made = checkout.root.resolve("app/build/made/suite")
@@ -562,37 +572,39 @@ class ModuleModelsTest {
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
                <artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>"""
 
-        fun generated(generates: String): List<Boolean> {
-            val checkout = Checkout(libraries, compiles, generates)
+        fun generated(name: String, generates: String): List<Boolean> {
+            val checkout = Checkout(temporary.resolve(name), libraries, compiles, generates)
             checkout.model("debug", main)
             checkout.file("app/build/kotlinc/debug/compileDebugKotlin/classes/Main.class", COMPILED)
             checkout.root.resolve("app/src/behaviorTest").createDirectories()
             return checkout.find("src/behaviorTest")!!.unbuilt.map { it.generated }
         }
 
-        assertThat(generated(""""kspDebugBehaviorTestKotlin"""")).containsExactly(true)
-        assertThat(generated(""""kaptGenerateStubsDebugKotlin", "kaptDebugBehaviorTestKotlin"""")).containsExactly(true)
-        assertThat(generated(""""kspDebugKotlin", "kspDebugUnitTestKotlin", "kspReleaseBehaviorTestKotlin"""")).containsExactly(false)
-        assertThat(generated("")).containsExactly(false)
+        assertThat(generated("ksp", """"kspDebugBehaviorTestKotlin"""")).containsExactly(true)
+        assertThat(generated("kapt", """"kaptGenerateStubsDebugKotlin", "kaptDebugBehaviorTestKotlin"""")).containsExactly(true)
+        assertThat(generated("others", """"kspDebugKotlin", "kspDebugUnitTestKotlin", "kspReleaseBehaviorTestKotlin""""))
+            .containsExactly(false)
+        assertThat(generated("none", "")).containsExactly(false)
     }
 
     @Test
     fun `marks unbuilt unit tests and test fixtures as generated if sync found a generator`() {
-        fun generated(generates: String): Map<String, Boolean> {
-            val checkout = Checkout(generates = generates)
+        fun generated(name: String, generates: String): Map<String, Boolean> {
+            val checkout = Checkout(temporary.resolve(name), generates = generates)
             checkout.tested(FIXTURES)
             return checkout.find("src/test")!!.unbuilt.associate { it.classes to it.generated }
         }
 
-        assertThat(generated(""""kspDebugUnitTestKotlin", "kspDebugKotlin""""))
+        assertThat(generated("tests", """"kspDebugUnitTestKotlin", "kspDebugKotlin""""))
             .containsExactly("debug unit tests", true, "debug test fixtures", false)
-        assertThat(generated(""""kaptDebugTestFixturesKotlin", "kspReleaseUnitTestKotlin""""))
+        assertThat(generated("fixtures", """"kaptDebugTestFixturesKotlin", "kspReleaseUnitTestKotlin""""))
             .containsExactly("debug unit tests", false, "debug test fixtures", true)
     }
 
     @Test
     fun `marks source sets with code generation whether built or unbuilt, but never marks main sources`() {
-        val checkout = Checkout(generates = """"kspDebugUnitTestKotlin", "kaptDebugTestFixturesKotlin", "kspDebugKotlin"""")
+        val checkout =
+            Checkout(temporary.resolve("checkout"), generates = """"kspDebugUnitTestKotlin", "kaptDebugTestFixturesKotlin", "kspDebugKotlin"""")
         checkout.tested()
         checkout.root.resolve("app/src/test/kotlin").createDirectories()
 
@@ -606,13 +618,15 @@ class ModuleModelsTest {
         assertThat(built.generates).isEqualTo(tests)
         assertThat(checkout.find("src/testFixtures")!!.generates?.classes).isEqualTo("debug test fixtures")
         assertThat(checkout.find().generates).isNull()
-        assertThat(Checkout(generates = """"kspDebugKotlin"""").also { it.tested() }.find("src/test")!!.generates).isNull()
+        assertThat(Checkout(temporary.resolve("main"), generates = """"kspDebugKotlin"""").also { it.tested() }.find("src/test")!!.generates)
+            .isNull()
     }
 
     @Test
     fun `flags code generation in a built source set missing from the lint model`() {
         val checkout =
             Checkout(
+                temporary,
                 """"libraries": {"behaviorTest": []}, """,
                 """, "compileDebugBehaviorTestJavaWithJavac"""",
                 """"kspDebugBehaviorTestKotlin""""
@@ -636,7 +650,7 @@ class ModuleModelsTest {
     @Test
     fun `main classes count as unbuilt if their directory is empty and the task has sources`() {
         val written = """, "outputs": {"compileDebugKotlin": "app/build/classes"}, "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]}"""
-        val checkout = Checkout(more = written)
+        val checkout = Checkout(temporary, more = written)
         val classes = checkout.root.resolve("app/build/classes")
         val other = checkout.other()
         other.resolve("app/build/classes").createDirectories().resolve("Main.class").writeText("")
@@ -655,7 +669,7 @@ class ModuleModelsTest {
 
     @Test
     fun `does not mark unbuilt main classes as generated`() {
-        val checkout = Checkout(generates = """"kspDebugKotlin"""")
+        val checkout = Checkout(temporary, generates = """"kspDebugKotlin"""")
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders><artifact type="MAIN"/>"""
@@ -668,7 +682,7 @@ class ModuleModelsTest {
 
     @Test
     fun `without lint coverage, prefers the compile tasks' variant main model over the local one`() {
-        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestJavaWithJavac"""")
+        val checkout = Checkout(temporary, """"libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestJavaWithJavac"""")
         val main = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>"""
         checkout.model("debug", """$main<artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>""")
         val model = checkout.root.resolve("app/build/model/debug")
@@ -695,7 +709,7 @@ class ModuleModelsTest {
 
     @Test
     fun `reports the classpath source and how many entries exist`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val found = checkout.find()
 
         val described = found.described { it != checkout.external }
@@ -706,7 +720,7 @@ class ModuleModelsTest {
 
     @Test
     fun `finds local test fixtures using the module output path from another worktree's main model`() {
-        val checkout = Checkout(""""libraries": {"behaviorTest": ["fixtures::app"]}, """)
+        val checkout = Checkout(temporary, """"libraries": {"behaviorTest": ["fixtures::app"]}, """)
         val main = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>"""
         checkout.model("debug", """$main<artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>""")
         val model = checkout.root.resolve("app/build/model/debug")
@@ -723,7 +737,7 @@ class ModuleModelsTest {
 
     @Test
     fun `fixtures compile against a dependency sync found only for them`() {
-        val checkout = Checkout(""""libraries": {"testFixtures": ["project::extra"]}, """)
+        val checkout = Checkout(temporary, """"libraries": {"testFixtures": ["project::extra"]}, """)
         checkout.tested()
         val extra = checkout.root.resolve("extra/build/libs/extra.jar")
 
@@ -733,7 +747,7 @@ class ModuleModelsTest {
 
     @Test
     fun `finds synced fixtures beside main classes in the directory named for their compile task`() {
-        val checkout = Checkout(""""libraries": {"behaviorTest": ["fixtures::app"]}, """)
+        val checkout = Checkout(temporary, """"libraries": {"behaviorTest": ["fixtures::app"]}, """)
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
@@ -750,7 +764,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses local fixture classes and newer sources when the test fixture jar is missing`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.tested(FIXTURES)
         val classes = checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED).parent
         Files.setLastModifiedTime(classes, FileTime.fromMillis(COMPILED))
@@ -766,7 +780,7 @@ class ModuleModelsTest {
 
     @Test
     fun `reports sources, Kotlin compile task and compilation time for modules on the classpath`() {
-        val checkout = Checkout(lib = """"compiles": ["compileDebugKotlin", "compileDebugJavaWithJavac"], """)
+        val checkout = Checkout(temporary, lib = """"compiles": ["compileDebugKotlin", "compileDebugJavaWithJavac"], """)
         val sources = checkout.root.resolve("lib/src/main/kotlin").createDirectories()
         checkout.file("lib/src/main/kotlin/lib/Legacy.java", COMPILED)
 
@@ -800,7 +814,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses class file timestamps for the module's compile time when the Kotlin compiler marker is missing`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         Files.delete(checkout.root.resolve("plain/build/libs/plain.jar"))
         Files.delete(checkout.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
         checkout.file("plain/build/classes/plain/Old.class", COMPILED + 2_000)
@@ -813,7 +827,7 @@ class ModuleModelsTest {
 
     @Test
     fun `test classpaths track compile times for main classes, test fixtures and projects with missing jars`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.tested(FIXTURES, ":@@:extra::debug")
         checkout.file("app/build/out/debugTestFixtures/classes/META-INF/app_debugTestFixtures.kotlin_module", COMPILED + 2_000)
         val main = checkout.root.resolve("app/src/main/kotlin").createDirectories()
@@ -838,7 +852,7 @@ class ModuleModelsTest {
 
     @Test
     fun `leaves the compile time unknown for undated classes`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.tested(FIXTURES)
         checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
         Files.delete(checkout.root.resolve("app/build/classes/META-INF/app.kotlin_module"))
@@ -848,7 +862,7 @@ class ModuleModelsTest {
 
     @Test
     fun `reports each source set whose classes lack a compile time for comparison with sources`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.tested(FIXTURES)
         checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
         Files.delete(checkout.root.resolve("app/build/classes/META-INF/app.kotlin_module"))
@@ -872,12 +886,13 @@ class ModuleModelsTest {
 
     @Test
     fun `cannot check a lint classpath module's classes if neither sync nor lint models identify its sources`() {
-        val bare = Checkout()
+        val bare = Checkout(temporary.resolve("bare"))
         val read =
             Checkout(
+                temporary.resolve("read"),
                 plain =
                 """, "compiles": ["compileKotlin"], "sources": {"compileKotlin": ["plain/src/main/kotlin"]},
-                   "builders": {"plain/build/libs/plain.jar": ":plain:jar"}"""
+                   "builders": {"plain/build/libs/plain.jar": ":plain:jar"}""",
             )
         read.model(
             "debug",
@@ -897,12 +912,13 @@ class ModuleModelsTest {
 
     @Test
     fun `an empty class directory with no compile task from sync has no known compile time`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary.resolve("checkout"))
         Files.delete(checkout.root.resolve("plain/build/libs/plain.jar"))
         Files.delete(checkout.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
         val empty =
             Checkout(
-                plain = """, "sources": {"compileKotlin": ["plain/src/main/kotlin"]}, "outputs": {"compileKotlin": "plain/build/classes"}"""
+                temporary.resolve("empty"),
+                plain = """, "sources": {"compileKotlin": ["plain/src/main/kotlin"]}, "outputs": {"compileKotlin": "plain/build/classes"}""",
             )
         Files.delete(empty.root.resolve("plain/build/libs/plain.jar"))
         Files.delete(empty.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
@@ -914,7 +930,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses the newest project jar in the lint model for compile time and excludes the module's own main jar`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val fixtures = checkout.file("external/lib-fixtures.jar", COMPILED + 3_000)
         val whole = checkout.file("external/extra.jar", COMPILED + 4_000)
         val sources = checkout.root.resolve("lib/src/testFixtures/kotlin").createDirectories()
@@ -948,7 +964,7 @@ class ModuleModelsTest {
 
     @Test
     fun `attributes test fixtures to the worktree that compiled them`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val other = checkout.other()
         checkout.tested(FIXTURES)
         val marker = other.resolve("app/build/out/debugTestFixtures/classes/META-INF").createDirectories().resolve("fixtures.kotlin_module")
@@ -964,7 +980,7 @@ class ModuleModelsTest {
 
     @Test
     fun `prefers another worktree's model with all jars present over a newer one missing a jar`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val model = checkout.root.resolve("app/build/model/debug")
         val whole = checkout.other("whole").resolve("app/build/model/debug")
         val broken = checkout.other("broken").resolve("app/build/model/debug")
@@ -983,7 +999,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses another worktree's fixture build and differing sources when fixtures are unbuilt locally`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val other = checkout.other()
         checkout.tested(FIXTURES)
         val classes = other.resolve("app/build/out/debugTestFixtures/classes").createDirectories()
@@ -1006,7 +1022,7 @@ class ModuleModelsTest {
 
     @Test
     fun `if only another variant has fixtures built, reports unbuilt fixtures and the requested compile task`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.tested(FIXTURES)
         val release = checkout.file("app/build/out/releaseTestFixtures/classes/Fixture.class", COMPILED).parent
 
@@ -1018,7 +1034,7 @@ class ModuleModelsTest {
 
     @Test
     fun `reports sources and the synced compile task for test fixtures no worktree has built`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.tested(FIXTURES, ":@@:plain::testFixtures")
         val sources = checkout.root.resolve("app/src/testFixtures/kotlin").createDirectories()
 
@@ -1033,7 +1049,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses the project's available jar or reports it unbuilt when the expected jar is missing`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.tested(":@@:extra::debug", ":@@:absent::debug", ":@@:app::debug")
 
         val test = checkout.find("src/test")!!
@@ -1045,8 +1061,8 @@ class ModuleModelsTest {
 
     @Test
     fun `the next request uses the synced classpath even if the cache is fresh`() {
-        val before = Checkout()
-        val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
+        val before = Checkout(temporary.resolve("before"))
+        val after = Checkout(temporary.resolve("after"), """"libraries": {"main": ["ADDED"], "test": []}, """)
         var wiring = before.wiring
         val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
         val unsynced = models.find(before.worktree, "app", "src/main")!!.entries
@@ -1071,7 +1087,7 @@ class ModuleModelsTest {
     @Test
     @Timeout(60)
     fun `a request reuses the sync's in-progress classpath resolution`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val resolving = Resolving(checkout.wiring)
         val models = resolving.models()
         models.find(checkout.worktree, "app", "src/main")
@@ -1090,8 +1106,8 @@ class ModuleModelsTest {
     @Test
     @Timeout(60)
     fun `resolves the classpath again if sync started resolving it before the worktree's wiring changed`() {
-        val before = Checkout()
-        val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
+        val before = Checkout(temporary.resolve("before"))
+        val after = Checkout(temporary.resolve("after"), """"libraries": {"main": ["ADDED"], "test": []}, """)
         val resolving = Resolving(before.wiring)
         val models = resolving.models()
         models.find(before.worktree, "app", "src/main")
@@ -1109,7 +1125,7 @@ class ModuleModelsTest {
 
     @Test
     fun `sync resolves only classpaths requested in the last half hour`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         var wiring = checkout.wiring
         var now = Duration.ZERO
         val later = mutableListOf<Runnable>()
@@ -1132,8 +1148,8 @@ class ModuleModelsTest {
 
     @Test
     fun `sync revisits only worktrees in the same repository with prior classpath requests`() {
-        val checkout = Checkout()
-        val other = Checkout()
+        val checkout = Checkout(temporary.resolve("checkout"))
+        val other = Checkout(temporary.resolve("other"))
         val linked = Worktree(SPANS, checkout.root, Repo(checkout.root, Unwatched))
         val wirings = mapOf(checkout.worktree to checkout.wiring, linked to checkout.wiring, other.worktree to other.wiring)
         val looked = mutableListOf<Worktree>()
@@ -1152,7 +1168,7 @@ class ModuleModelsTest {
 
     @Test
     fun `refreshes requested classpaths only when the worktree's wiring changes`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         var wiring = checkout.wiring
         val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { wiring }
         models.find(checkout.worktree, "app", "src/main")
@@ -1168,7 +1184,7 @@ class ModuleModelsTest {
 
     @Test
     fun `the next classpath read includes classes written after the sync refresh`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         var wiring = checkout.wiring
         val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
         val before = models.find(checkout.worktree, "app", "src/main")!!
@@ -1188,9 +1204,9 @@ class ModuleModelsTest {
 
     @Test
     fun `includes existing lint checks from the model and checks found by sync since then`() {
-        val modeled = Checkout()
+        val modeled = Checkout(temporary.resolve("modeled"))
         modeled.file("external/ships/lint.jar", COMPILED)
-        val synced = Checkout(""""libraries": {"main": ["lint:SHIPPED", "lint:/gone/lint.jar"], "test": []}, """)
+        val synced = Checkout(temporary.resolve("synced"), """"libraries": {"main": ["lint:SHIPPED", "lint:/gone/lint.jar"], "test": []}, """)
         synced.file("external/ships/lint.jar", COMPILED)
 
         assertThat(modeled.find().checks.map { modeled.root.relativize(it).toString() }).containsExactly("external/ships/lint.jar")
@@ -1202,7 +1218,7 @@ class ModuleModelsTest {
 
     @Test
     fun `source sets without a lint model use synced dependencies and the main classpath`() {
-        val checkout = Checkout(""""libraries": {"screenshotTest": ["project::extra", "ADDED"]}, """)
+        val checkout = Checkout(temporary, """"libraries": {"screenshotTest": ["project::extra", "ADDED"]}, """)
 
         val found = checkout.find("src/screenshotTestDebug")!!
         val entries = found.entries.map { checkout.root.relativize(it).toString() }
@@ -1218,7 +1234,7 @@ class ModuleModelsTest {
 
     @Test
     fun `only test sources use the module's compiled unit tests`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
@@ -1238,7 +1254,7 @@ class ModuleModelsTest {
 
     @Test
     fun `a missing lint model invalidates the cached classpath on the very next request`() {
-        val checkout = Checkout(""""libraries": {"screenshotTest": ["project::extra", "ADDED"]}, """)
+        val checkout = Checkout(temporary, """"libraries": {"screenshotTest": ["project::extra", "ADDED"]}, """)
         var now = Duration.ZERO
         val later = mutableListOf<Runnable>()
         val models = ModuleModels(SPANS, Duration.ofSeconds(1), later::add, { now }, InstantSource.system(), { emptyList() }) { checkout.wiring }
@@ -1257,8 +1273,8 @@ class ModuleModelsTest {
     @Test
     fun `the next request picks up a rebuilt lint model's classpath even after a recent lookup`() {
         val answers =
-            REFRESHERS.map { refresher ->
-                val checkout = Checkout()
+            REFRESHERS.mapIndexed { index, refresher ->
+                val checkout = Checkout(temporary.resolve("$index"))
                 var now = Duration.ZERO
                 val settled = Instant.now().plus(LATER)
                 val models =
@@ -1284,7 +1300,7 @@ class ModuleModelsTest {
 
     @Test
     fun `rechecks the classpath on request only while the lint model is too new to detect another write`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         var time = Instant.now()
         val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, { time }, { emptyList() }) { checkout.wiring }
         val found = mutableListOf(models.find(checkout.worktree, "app", "src/main"))
@@ -1301,7 +1317,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses the rewritten lint model's source directories even if the marker timestamp stays the same`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { checkout.wiring }
         val marker = checkout.root.resolve("app/build/model/debug/module.xml")
         val written = Files.getLastModifiedTime(marker)
@@ -1317,7 +1333,7 @@ class ModuleModelsTest {
 
     @Test
     fun `finds sources as soon as a build writes their missing model`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         assertThat(checkout.find("src/test")).isNull()
 
         checkout.model("debugUnitTest", """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin"/></testSourceProviders>""")
@@ -1327,7 +1343,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses class directories when the module was compiled after its jar`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.file("lib/build/classes/META-INF/lib.kotlin_module", COMPILED + 5_000)
 
         val entries = checkout.entries()
@@ -1339,7 +1355,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses class directories for a module without jars`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         Files.delete(checkout.root.resolve("lib/build/jar/debug/classes.jar"))
 
         assertThat(checkout.entries().first()).isEqualTo("lib/build/classes")
@@ -1347,14 +1363,14 @@ class ModuleModelsTest {
 
     @Test
     fun `the classpath stays the same when nothing is rebuilt`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
 
         assertThat(checkout.find()).isSameInstanceAs(checkout.find())
     }
 
     @Test
     fun `rebuilding a jar changes the compiler session key`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val before = checkout.find()
         checkout.file("lib/build/jar/debug/R.jar", COMPILED + 9_000)
 
@@ -1366,7 +1382,7 @@ class ModuleModelsTest {
 
     @Test
     fun `recompiling the module changes the compiler session key`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val before = checkout.find()
         checkout.file("app/build/classes/META-INF/app.kotlin_module", COMPILED + 9_000)
 
@@ -1375,7 +1391,7 @@ class ModuleModelsTest {
 
     @Test
     fun `deleting, rewriting or adding a class in a module package changes the compiler session key`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val gone = checkout.file("app/build/classes/app/deep/Gone.class", COMPILED)
         checkout.file("app/build/classes/app/deep/Kept.class", COMPILED)
         val compiled = checkout.find()
@@ -1396,7 +1412,7 @@ class ModuleModelsTest {
 
     @Test
     fun `rereading a classpath long after its class directories were written keeps the session key`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val written = checkout.find()
 
         checkout.time = Instant.now().plusSeconds(60)
@@ -1410,7 +1426,7 @@ class ModuleModelsTest {
 
     @Test
     fun `rebuilding a source set without two classes changes the session key even without a lint model`() {
-        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""")
+        val checkout = Checkout(temporary, """"libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""")
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
@@ -1436,7 +1452,7 @@ class ModuleModelsTest {
 
     @Test
     fun `deleting a dependency module's class changes the compiler session key for each variant`() {
-        val checkout = Checkout(""""apart": {"from": "debug", "main": {"Release": {"lacks": [], "has": ["project::extra"]}}}, """)
+        val checkout = Checkout(temporary, """"apart": {"from": "debug", "main": {"Release": {"lacks": [], "has": ["project::extra"]}}}, """)
         Files.delete(checkout.root.resolve("lib/build/jar/debug/classes.jar"))
         Files.delete(checkout.root.resolve("extra/build/libs/extra.jar"))
         val offered = checkout.file("lib/build/classes/lib/deep/Gone.class", COMPILED)
@@ -1459,7 +1475,7 @@ class ModuleModelsTest {
 
     @Test
     fun `lints sources for each requested variant using its lint model when available`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val models = checkout.root.resolve("app/build/model")
 
         fun asked(vararg variants: String): List<Path> {
@@ -1484,8 +1500,9 @@ class ModuleModelsTest {
     fun `builds the other variant's classpath by removing and adding dependencies based on sync results`() {
         val checkout =
             Checkout(
+                temporary,
                 """"libraries": {"main": ["ADDED"], "test": []}, "apart": {"from": "debug", "main": {"Release":
-                {"lacks": ["library:external", "library:lib:added", "project::plain", "ADDED"], "has": ["project::extra", "SHIPPED"]}}}, """
+                {"lacks": ["library:external", "library:lib:added", "project::plain", "ADDED"], "has": ["project::extra", "SHIPPED"]}}}, """,
             )
         val usual = checkout.find()
 
@@ -1513,25 +1530,25 @@ class ModuleModelsTest {
 
         fun of(checkout: Checkout, sources: String = "src/main", variant: String = "Release"): ModuleClasspath? =
             checkout.models.of(checkout.worktree, "app", sources, variant)
-        val told = Checkout(apart)
+        val told = Checkout(temporary.resolve("told"), apart)
         told.model(
             "debugUnitTest",
             """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>"""
         )
 
         assertThat(of(told)).isNotNull()
-        assertThat(of(Checkout())).isNull()
+        assertThat(of(Checkout(temporary.resolve("untold")))).isNull()
         assertThat(of(told, variant = "Staging")).isNull()
         assertThat(of(told, sources = "src/debug")).isNull()
         assertThat(of(told, sources = "src/test")).isNull()
-        assertThat(of(Checkout(apart.replace(""""from": "debug"""", """"from": "staging"""")))).isNull()
-        assertThat(of(Checkout(apart.replace(""""has": []""", """"has": ["/gone/missing.jar"]""")))).isNull()
+        assertThat(of(Checkout(temporary.resolve("staging"), apart.replace(""""from": "debug"""", """"from": "staging"""")))).isNull()
+        assertThat(of(Checkout(temporary.resolve("missing"), apart.replace(""""has": []""", """"has": ["/gone/missing.jar"]""")))).isNull()
     }
 
     @Test
     fun `uses synced unit test differences for the other variant's test classpath`() {
         val checkout =
-            Checkout(""""apart": {"from": "debug", "test": {"Release": {"lacks": ["project::plain"], "has": []}}}, """)
+            Checkout(temporary, """"apart": {"from": "debug", "test": {"Release": {"lacks": ["project::plain"], "has": []}}}, """)
         checkout.model(
             "debugUnitTest",
             """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>"""
@@ -1547,7 +1564,7 @@ class ModuleModelsTest {
 
     @Test
     fun `a model covers only its listed source directories`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
 
         assertThat(checkout.find("src/debug")).isNotNull()
         assertThat(checkout.find("src/test")).isNull()
@@ -1557,7 +1574,7 @@ class ModuleModelsTest {
 
     @Test
     fun `test sources use their declared model and see the module's main classes`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.model(
             "debugUnitTest",
             """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin:src/sharedTest/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>"""
@@ -1574,7 +1591,7 @@ class ModuleModelsTest {
 
     @Test
     fun `test fixtures aren't test sources and see their own compiled classes`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.model(
             "debugTestFixtures",
             """<testFixturesSourceProviders><sourceProvider javaDirectories="src/testFixtures/kotlin" testFixture="true"/></testFixturesSourceProviders>
@@ -1595,7 +1612,7 @@ class ModuleModelsTest {
 
     @Test
     fun `uses the source kind from the matching model`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.model(
             "debugUnitTest",
             """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" unitTest="true"/>
@@ -1623,7 +1640,7 @@ class ModuleModelsTest {
 
     @Test
     fun `groups the model's test and fixture directories by source type`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.model(
             "debugUnitTest",
             """<testSourceProviders><sourceProvider javaDirectories="src/test/java:src/test/kotlin" unitTest="true"/>
@@ -1646,7 +1663,7 @@ class ModuleModelsTest {
 
     @Test
     fun `main and test sources both get the module's main and generated resource directories`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin" resDirectories="src/main/res:src/debug/res"/></sourceProviders>
@@ -1667,7 +1684,7 @@ class ModuleModelsTest {
 
     @Test
     fun `lint gets module resource classes for tests only if their model includes them`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.model(
             "debug",
             """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
@@ -1705,7 +1722,7 @@ class ModuleModelsTest {
 
     @Test
     fun `lists existing annotation archives from Android libraries on the classpath`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val archive = checkout.file("external/annotated/annotations.zip", COMPILED)
         checkout.file("external/ships/annotations.zip", COMPILED)
         checkout.model(
@@ -1719,8 +1736,8 @@ class ModuleModelsTest {
 
     @Test
     fun `reports core library desugaring and lists desugared method files only for main sources`() {
-        val plain = Checkout().find().facts
-        val checkout = Checkout()
+        val plain = Checkout(temporary.resolve("plain")).find().facts
+        val checkout = Checkout(temporary.resolve("checkout"))
         val listed = checkout.file("external/desugared.txt", COMPILED)
         val gone = checkout.root.resolve("external/gone.txt")
         checkout.model(
@@ -1747,7 +1764,7 @@ class ModuleModelsTest {
 
     @Test
     fun `reads compiler output from the module's custom build location`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         Files.delete(checkout.root.resolve("lib/build/jar/debug/classes.jar"))
         val sources = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>"""
         checkout.model("debug", """$sources<artifact classOutputs="build/classes" type="MAIN"/>""", "lib")
@@ -1764,7 +1781,7 @@ class ModuleModelsTest {
 
     @Test
     fun `detects recompilation even when the compiler marker has a different name`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         checkout.find()
         Files.delete(checkout.root.resolve("app/build/classes/META-INF/app.kotlin_module"))
         checkout.file("app/build/classes/META-INF/app_debug.kotlin_module", COMPILED + 5_000)
@@ -1777,7 +1794,7 @@ class ModuleModelsTest {
 
     @Test
     fun `the next lookup sees a new marker even in an old class directory`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         val holding = checkout.root.resolve("app/build/classes/META-INF")
         Files.setLastModifiedTime(holding, FileTime.fromMillis(COMPILED))
         checkout.time = Instant.ofEpochMilli(COMPILED + 60_000)
@@ -1792,7 +1809,7 @@ class ModuleModelsTest {
 
     @Test
     fun `adds a module to the classpath on its first compile`() {
-        val checkout = Checkout()
+        val checkout = Checkout(temporary)
         Files.delete(checkout.root.resolve("plain/build/libs/plain.jar"))
         Files.delete(checkout.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
         Files.delete(checkout.root.resolve("plain/build/classes/META-INF"))
@@ -1807,8 +1824,8 @@ class ModuleModelsTest {
     @Test
     fun `a tool failure after a jar rebuild triggers a recheck regardless of when the classpath was read`() {
         val notes =
-            REFRESHERS.map { refresher ->
-                val typed = TypedModule(refresher)
+            REFRESHERS.mapIndexed { index, refresher ->
+                val typed = TypedModule(temporary.resolve("$index"), refresher)
                 typed.tools.reply = {
                     typed.built.file("lib/build/jar/debug/R.jar", COMPILED + 9_000)
                     error("a class changed while it was read")
@@ -1822,8 +1839,8 @@ class ModuleModelsTest {
     @Test
     fun `rechecks in a new session after a module class is deleted regardless of the last classpath read`() {
         val checked =
-            REFRESHERS.map { refresher ->
-                val typed = TypedModule(refresher)
+            REFRESHERS.mapIndexed { index, refresher ->
+                val typed = TypedModule(temporary.resolve("$index"), refresher)
                 val gone = typed.built.file("app/build/classes/app/deep/Gone.class", COMPILED)
                 typed.built.file("app/build/classes/app/deep/Kept.class", COMPILED)
                 typed.tools.reply = {
@@ -1841,9 +1858,10 @@ class ModuleModelsTest {
 private val REFRESHERS = listOf<(MutableList<Runnable>) -> Executor>({ _ -> Executor(Runnable::run) }, { queued -> Executor(queued::add) })
 
 private class TypedModule(
+    directory: Path,
     refresher: (MutableList<Runnable>) -> Executor
 ) {
-    val built = Checkout()
+    val built = Checkout(directory.resolve("built"))
     val tools = ScriptedTools<DetektSettings>(kept = 0)
     private val models =
         ModuleModels(
@@ -1854,12 +1872,12 @@ private class TypedModule(
             InstantSource.fixed(LONG_AFTER),
             { emptyList() },
         ) { built.wiring }
-    private val cli = Files.createTempFile("detekt-cli", ".jar")
+    private val cli = directory.createDirectories().resolve("detekt-cli.jar").createFile()
     private val app =
         """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},
             "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$cli"], "tasks": [
             {"name": "detektMain", "typed": true, "checked": true, "unknown": "the sync ran online", "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
-    private val engine = SyncedEngine("""{"path": ":", "dir": "", "script": "build.gradle"}""", app)
+    private val engine = SyncedEngine(directory.resolve("engine"), """{"path": ":", "dir": "", "script": "build.gradle"}""", app)
     private val steered =
         object : Build by engine.host.build {
             override fun classpath(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =

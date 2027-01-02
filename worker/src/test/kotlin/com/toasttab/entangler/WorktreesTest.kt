@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -25,8 +26,10 @@ import kotlin.io.path.writeText
 
 internal val USER_HOME: Path = Path.of(System.getProperty("user.home"))
 
-class WorktreesTest {
-    private val base: Path = Files.createTempDirectory("worktrees").toRealPath()
+class WorktreesTest(
+    @TempDir temporary: Path
+) {
+    private val base: Path = temporary.resolve("worktrees").createDirectories().toRealPath()
     private val main = base.resolve("repo")
     private val linked = base.resolve("pool/slot-1")
     private val worktrees = Worktrees(SPANS, Unwatched, USER_HOME)

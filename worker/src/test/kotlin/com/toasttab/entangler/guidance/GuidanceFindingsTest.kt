@@ -25,12 +25,13 @@ import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.NOTHING
-import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -39,7 +40,9 @@ import kotlin.io.path.createParentDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-internal class GuidanceFindingsTest : GuidanceSetup() {
+internal class GuidanceFindingsTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `reports existing findings when the analyzer says the build checks the whole changed file`() {
         sync()
@@ -207,7 +210,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         synced.main.resolve(OTHER).writeText(CALLER)
         synced.git("add", ".")
         synced.git("commit", "--quiet", "-m", "caller")
-        val there = linkedTo(synced.main).root
+        val there = linked().root
         there.resolve(SOURCE).writeText(CLEAN)
         hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
 

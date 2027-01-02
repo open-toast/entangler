@@ -20,8 +20,8 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.lang.management.ManagementFactory
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 class MainTest {
@@ -29,7 +29,7 @@ class MainTest {
     lateinit var temporary: Path
 
     private fun fake(): FakeWorker =
-        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+        FakeWorker(temporary.toRealPath().resolve("bench").createDirectories())
 
     @Test
     fun `registers a command for each benchmark`() {

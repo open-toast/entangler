@@ -36,7 +36,7 @@ import com.toasttab.entangler.analyzer.lint.LintAnalyzer
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -66,20 +66,25 @@ private const val BASELINE =
 </issues>
 """
 
-private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
-private val LINT_JAR = fetched.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
-private val GROOVY_JAR = fetched.resolve("groovy-4.0.jar").also { it.writeText("") }
-
-private fun project(path: String, dir: String, lint: String = "", compile: String = """"models": []""", script: String = ""): String =
-    """{"path": "$path", "dir": "$dir"$script, "compile": {$compile}, "sections": {"lint": {"agp": "9.5.1", "classpath": ["$LINT_JAR"]$lint}}}"""
-
-private class Linted(
+private fun project(
+    lintJar: Path,
+    path: String,
+    dir: String,
     lint: String = "",
     compile: String = """"models": []""",
-    rootProject: String = project(":", ""),
+    script: String = "",
+): String =
+    """{"path": "$path", "dir": "$dir"$script, "compile": {$compile}, "sections": {"lint": {"agp": "9.5.1", "classpath": ["$lintJar"]$lint}}}"""
+
+private class Linted(
+    directory: Path,
+    lintJar: Path,
+    lint: String = "",
+    compile: String = """"models": []""",
+    rootProject: String = project(lintJar, ":", ""),
     script: String = ""
 ) {
-    val engine = SyncedEngine(rootProject, project(":app", "app", lint, compile, script))
+    val engine = SyncedEngine(directory, rootProject, project(lintJar, ":app", "app", lint, compile, script))
     val root: Path = engine.synced.main
     var compiled: ModuleClasspath = compiledAgainst(root, "app", emptyList(), "first")
     val build = SteeredBuild(engine.host.build)
@@ -102,10 +107,16 @@ private class Linted(
 private fun finding(rule: String, line: Int, severity: String, file: String = SOURCE): ToolFinding =
     ToolFinding(rule, "$rule at $line", file, line, 1, severity)
 
-class LintVerdictTest {
+class LintVerdictTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val fetched: Path = temporary.resolve("fetched").createDirectories().toRealPath()
+    private val lintJar = fetched.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
+    private val groovyJar = fetched.resolve("groovy-4.0.jar").also { it.writeText("") }
+
     @Test
     fun `skips lint and reports a rebuild if classes changed less than 2 s before listing`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val classes = lint.root.resolve("app/build/classes").createDirectories()
         compiledPackage(classes)
         val listed = Instant.now()
@@ -127,7 +138,7 @@ class LintVerdictTest {
 
     @Test
     fun `refreshes a listing taken too soon after a class change and runs lint once classes settle`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val classes = lint.root.resolve("app/build/classes").createDirectories()
         compiledPackage(classes)
         val compiled = compiledAgainst(lint.root, "app", listOf(classes), "first")
@@ -144,8 +155,8 @@ class LintVerdictTest {
 
     @Test
     fun `lint covers only Kotlin files, project scripts and resources in projects that run lint`() {
-        val lint = Linted()
-        val bare = SyncedEngine("""{"path": ":", "dir": ""}""", """{"path": ":app", "dir": "app"}""")
+        val lint = Linted(temporary.resolve("lint"), lintJar)
+        val bare = SyncedEngine(temporary.resolve("bare"), """{"path": ":", "dir": ""}""", """{"path": ":app", "dir": "app"}""")
 
         assertThat(lint.plan("app/README.md")).isEqualTo(Plan.NotApplicable)
         assertThat(lint.plan("app/gradle/build.gradle.kts")).isEqualTo(Plan.NotApplicable)
@@ -154,9 +165,10 @@ class LintVerdictTest {
 
     @Test
     fun `skips lint if no worktree built the check and names its build task if sync provided one`() {
-        val unbuilt = Linted(""", "checks": ["$CHECKS"]""")
-        val builders = project(":", "").replaceFirst("{", """{"builders": {"$CHECKS": ":rules:jar"}, """)
-        val named = Linted(""", "checks": ["$CHECKS"]""", rootProject = builders).plan(SOURCE) as Plan.Skip
+        val unbuilt = Linted(temporary.resolve("unbuilt"), lintJar, """, "checks": ["$CHECKS"]""")
+        val builders = project(lintJar, ":", "").replaceFirst("{", """{"builders": {"$CHECKS": ":rules:jar"}, """)
+        val named =
+            Linted(temporary.resolve("named"), lintJar, """, "checks": ["$CHECKS"]""", rootProject = builders).plan(SOURCE) as Plan.Skip
 
         assertThat(unbuilt.skipped(SOURCE)).isEqualTo("no worktree has built $CHECKS (the sync named no task that builds it)")
         assertThat(named.reason).isEqualTo("no worktree has built $CHECKS (:rules:jar builds it)")
@@ -166,8 +178,8 @@ class LintVerdictTest {
     @Test
     fun `requests a resync if sync recorded only a check declaration or a downloaded check jar is missing`() {
         val gone = fetched.resolve("gone-checks.jar")
-        val declared = Linted(""", "checks": ["project::rules"]""").plan(SOURCE) as Plan.Skip
-        val missing = Linted(""", "checks": ["$gone"]""").plan(SOURCE) as Plan.Skip
+        val declared = Linted(temporary.resolve("declared"), lintJar, """, "checks": ["project::rules"]""").plan(SOURCE) as Plan.Skip
+        val missing = Linted(temporary.resolve("missing"), lintJar, """, "checks": ["$gone"]""").plan(SOURCE) as Plan.Skip
 
         assertThat(declared.reason).isEqualTo("the build was synced before a sync reported lint's check jars: sync again")
         assertThat(declared.sync).isTrue()
@@ -178,7 +190,7 @@ class LintVerdictTest {
     @Test
     fun `passes lint a check from Gradle's cache alongside a locally built check`() {
         val kept = jarOf(fetched.resolve("fetched-checks.jar"), "a fetched check")
-        val lint = Linted(""", "checks": ["$CHECKS", "$kept"]""")
+        val lint = Linted(temporary.resolve("lint"), lintJar, """, "checks": ["$CHECKS", "$kept"]""")
         lint.build.built = mapOf(CHECKS to jarOf(fetched.resolve("made-checks.jar"), "a check"))
         var project = ""
         lint.tools.reply = { request ->
@@ -197,7 +209,7 @@ class LintVerdictTest {
 
     @Test
     fun `lint uses a copy named by the check jar's hash and skips incomplete build outputs`() {
-        val lint = Linted(""", "checks": ["$CHECKS"]""")
+        val lint = Linted(temporary.resolve("lint"), lintJar, """, "checks": ["$CHECKS"]""")
         val jar = jarOf(fetched.resolve("built-checks.jar"), "a check")
         lint.build.built = mapOf(CHECKS to jar)
         var project = ""
@@ -219,11 +231,12 @@ class LintVerdictTest {
 
     @Test
     fun `skips scripts and resources in the root project or modules with no lint model in any worktree`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
 
         assertThat(lint.skipped("build.gradle.kts")).isEqualTo("the files of the root project are not ones lint is run on here")
         val unnamed = "no worktree has built a lint model for app (the sync named no task that writes one)"
-        val named = Linted(compile = """"models": [], "writers": ["generateDebugLintModel"]""").plan("app/build.gradle.kts") as Plan.Skip
+        val writers = """"models": [], "writers": ["generateDebugLintModel"]"""
+        val named = Linted(temporary.resolve("named"), lintJar, compile = writers).plan("app/build.gradle.kts") as Plan.Skip
 
         assertThat(lint.skipped("app/build.gradle.kts")).isEqualTo(unnamed)
         assertThat(lint.skipped("app/src/main/res/values/strings.xml")).isEqualTo(unnamed)
@@ -233,8 +246,8 @@ class LintVerdictTest {
 
     @Test
     fun `skips Groovy scripts until sync identifies the build's Groovy runtime, then uses it`() {
-        val unreported = Linted()
-        val reported = Linted(""", "groovy": ["$GROOVY_JAR"]""")
+        val unreported = Linted(temporary.resolve("unreported"), lintJar)
+        val reported = Linted(temporary.resolve("reported"), lintJar, """, "groovy": ["$groovyJar"]""")
         reported.build.usual = reported.compiled
 
         assertThat(unreported.skipped("app/build.gradle"))
@@ -244,7 +257,7 @@ class LintVerdictTest {
 
     @Test
     fun `skips Kotlin files in source sets excluded by the build's lint options`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val ignoring =
             LintOptions(
                 emptyList(),
@@ -271,7 +284,7 @@ class LintVerdictTest {
 
     @Test
     fun `reports only lint errors on a line or on the whole target file, excluding run-wide errors`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = { request ->
             val file = request.path
             val found =
@@ -301,7 +314,12 @@ class LintVerdictTest {
 
     @Test
     fun `prefers the variant's report task for unchecked issues, then the lint task covering the fewest extra variants`() {
-        val lint = Linted(""", "variants": {"lint": ["debug", "release"], "check": ["debug"], "lintDebug": ["Debug"], "verify": ["release"]}""")
+        val lint =
+            Linted(
+                temporary.resolve("lint"),
+                lintJar,
+                """, "variants": {"lint": ["debug", "release"], "check": ["debug"], "lintDebug": ["Debug"], "verify": ["release"]}""",
+            )
         lint.tools.reply =
             { ToolReply(ToolOutcome.TOLD, "lint could not check Planted", emptyList(), emptyList(), null, false, listOf("Planted")) }
 
@@ -318,7 +336,7 @@ class LintVerdictTest {
 
     @Test
     fun `reports once when lint cannot compare classpath classes with their sources`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val lib = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
         val plain = "cannot tell whether the classes of plain are behind their sources, as no sync read what they are compiled from"
         val behind = "findings that depend on classes that may be behind their sources"
@@ -340,7 +358,7 @@ class LintVerdictTest {
 
     @Test
     fun `lint skips class freshness warnings for build scripts because they resolve against no classes`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.compiled = lint.compiled.copy(unsure = listOf("cannot tell whether the classes of lib are behind their sources, as nothing says"))
         lint.build.usual = lint.compiled
         lint.tools.reply = { told() }
@@ -355,7 +373,11 @@ class LintVerdictTest {
     @Test
     fun `passes lint the model used for the classpath if the variant matches plus jars synced since`() {
         val lint =
-            Linted(compile = """"models": [], "libraries": {"main": ["project::lib", "/fetched/added.jar"], "test": ["/fetched/added.jar"]}""")
+            Linted(
+                temporary.resolve("lint"),
+                lintJar,
+                compile = """"models": [], "libraries": {"main": ["project::lib", "/fetched/added.jar"], "test": ["/fetched/added.jar"]}""",
+            )
         val model = lint.compiled.origin.createDirectories()
         model.resolve("debug.xml").writeText("<variant/>\n")
         val given = mutableListOf<String?>()
@@ -378,7 +400,7 @@ class LintVerdictTest {
 
     @Test
     fun `fails with lint's reason when lint cannot run`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = { ToolReply(ToolOutcome.UNABLE, "lint could not read its project", emptyList(), emptyList(), null, false) }
 
         val verdict = lint.run()
@@ -390,19 +412,19 @@ class LintVerdictTest {
 
     @Test
     fun `retries if lint fails after a build rewrites or deletes a compile dependency`() {
-        val failing = Linted()
+        val failing = Linted(temporary.resolve("failing"), lintJar)
         failing.tools.reply = {
             failing.build.usual = failing.compiled.copy(stamp = "second")
             error("a class changed while it was read")
         }
         val jar = fetched.resolve("classes.jar").also { it.writeText("") }
-        val missing = Linted()
+        val missing = Linted(temporary.resolve("missing"), lintJar)
         missing.compiled = compiledAgainst(missing.root, "app", listOf(jar), "first")
         missing.tools.reply = { request ->
             jar.deleteExisting()
             told(listOf(ToolFinding("LintError", "$jar does not exist", request.path, 0, 0, "Error")))
         }
-        val unable = Linted()
+        val unable = Linted(temporary.resolve("unable"), lintJar)
         unable.tools.reply = {
             unable.build.usual = null
             ToolReply(ToolOutcome.UNABLE, "lint could not read its project", emptyList(), emptyList(), null, false)
@@ -418,7 +440,7 @@ class LintVerdictTest {
 
     @Test
     fun `reports lint findings even if a build rewrites the classpath during a successful run`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = { request ->
             lint.build.usual = lint.compiled.copy(stamp = "second")
             told(listOf(finding("NewApi", 3, "Error", request.path)))
@@ -433,8 +455,8 @@ class LintVerdictTest {
     @Test
     fun `rechecks after a class is deleted, rewritten or added during a successful run and reports lint findings on retry`() {
         val verdicts =
-            RECOMPILES.map { recompile ->
-                val lint = Linted()
+            RECOMPILES.mapIndexed { index, recompile ->
+                val lint = Linted(temporary.resolve("lint$index"), lintJar)
                 val classes = lint.root.resolve("app/build/classes")
                 val nested = compiledPackage(classes)
                 lint.compiled = compiledAgainst(lint.root, "app", listOf(classes), "first")
@@ -461,7 +483,7 @@ class LintVerdictTest {
 
     @Test
     fun `rechecks resources after a mid-run rebuild but reports lint findings for build scripts`() {
-        val lint = Linted(""", "groovy": ["$GROOVY_JAR"]""")
+        val lint = Linted(temporary.resolve("lint"), lintJar, """, "groovy": ["$groovyJar"]""")
         val classes = lint.root.resolve("app/build/classes")
         val nested = compiledPackage(classes)
         lint.build.usual = compiledAgainst(lint.root, "app", listOf(classes), "first")
@@ -481,7 +503,7 @@ class LintVerdictTest {
 
     @Test
     fun `requests a recheck if lint crashes after a build rewrites the classpath`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = {
             lint.build.usual = lint.compiled.copy(stamp = "second")
             throw AssertionError("a class was gone when it was read")
@@ -495,7 +517,7 @@ class LintVerdictTest {
 
     @Test
     fun `reports the lint exception if the classpath stays unchanged`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = { throw AssertionError("lint gave up") }
 
         val failure = assertThrows<AssertionError> { lint.run() }
@@ -505,7 +527,7 @@ class LintVerdictTest {
 
     @Test
     fun `requests a resync as replanning would if the tool fails after the module build script changes`() {
-        val lint = Linted(script = """, "script": "app/build.gradle"""")
+        val lint = Linted(temporary.resolve("lint"), lintJar, script = """, "script": "app/build.gradle"""")
         lint.tools.reply = {
             lint.root.resolve("app/build.gradle").writeText("// changed\n")
             error("a class is gone")
@@ -523,7 +545,7 @@ class LintVerdictTest {
 
     @Test
     fun `reports the lint tool failure when compile dependencies stay unchanged`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = { error("lint broke") }
 
         val failure = assertThrows<IllegalStateException> { lint.run() }
@@ -533,7 +555,7 @@ class LintVerdictTest {
 
     @Test
     fun `fails with lint's own error and suppresses findings`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = { request ->
             val own = ToolFinding("LintError", "Unexpected failure during lint analysis", request.path, 0, 0, "Error")
             told(listOf(finding("NewApi", 3, "Error", request.path), own), reused = true)
@@ -549,7 +571,7 @@ class LintVerdictTest {
 
     @Test
     fun `when lint is unsure, degrades the run with lint's reason and suppresses findings`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.tools.reply = { request ->
             val found = listOf(finding("NewApi", 3, "Error", request.path))
             ToolReply(ToolOutcome.UNSURE, "the merged manifest may be out of date", found, emptyList(), null, true)
@@ -564,7 +586,7 @@ class LintVerdictTest {
 
     @Test
     fun `deduplicates findings across variants and uses the first incomplete run's verdict`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         lint.build.asked = listOf(lint.compiled.copy(variant = "debug"), lint.compiled.copy(variant = "release", stamp = "second"))
         lint.build.usual = lint.compiled
         val body = (lint.plan(SOURCE) as Plan.Run).body
@@ -588,7 +610,7 @@ class LintVerdictTest {
 
     @Test
     fun `passes the build's lint configuration from its tree and its lint options as arguments`() {
-        val lint = Linted(""", "config": "config/lint.xml"""")
+        val lint = Linted(temporary.resolve("lint"), lintJar, """, "config": "config/lint.xml"""")
         lint.root.resolve("config").createDirectories().resolve("lint.xml").writeText("<lint/>\n")
         val options =
             LintOptions(
@@ -617,7 +639,7 @@ class LintVerdictTest {
 
     @Test
     fun `passes lint the Android SDK, classpath, manifest, file baseline entries and test status`() {
-        val lint = Linted(""", "baseline": "app/lint-baseline.xml"""")
+        val lint = Linted(temporary.resolve("lint"), lintJar, """, "baseline": "app/lint-baseline.xml"""")
         lint.root.resolve("app/lint-baseline.xml").writeText(BASELINE)
         val sdk = fetched.resolve("sdk")
         val manifest = ManifestFacts("com.example.app", "26", "36", null, lint.root, emptyList())
@@ -657,7 +679,7 @@ class LintVerdictTest {
 
     @Test
     fun `lint sees sibling resources and resolves classes declared in module sources`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val layout = "app/src/main/res/layout/screen.xml"
         listOf(layout, "app/src/main/res/values/ids.xml", "app/src/main/kotlin/com/example/Dial.kt").forEach {
             lint.root.resolve(it).apply { parent.createDirectories() }.writeText("<merge/>\n")
@@ -689,7 +711,7 @@ class LintVerdictTest {
 
     @Test
     fun `keeps lint's failure reason for a resource even if a build rewrites the module's classes mid-run`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val layout = "app/src/main/res/layout/screen.xml"
         lint.root.resolve(layout).apply { parent.createDirectories() }.writeText("<merge/>\n")
         lint.build.usual = lint.compiled
@@ -707,8 +729,8 @@ class LintVerdictTest {
 
     @Test
     fun `lint gets referenced module files and a fingerprint of XML resources with the Kotlin file`() {
-        fun given(strings: String): LintSettings {
-            val lint = Linted()
+        fun given(directory: Path, strings: String): LintSettings {
+            val lint = Linted(directory, lintJar)
             val resources = lint.root.resolve("app/src/main/res")
             resources.resolve("values/strings.xml").apply { parent.createDirectories() }.writeText(strings)
             lint.root.resolve(BASE).apply { parent.createDirectories() }.writeText(BASE_CONTENT)
@@ -719,8 +741,8 @@ class LintVerdictTest {
             return lint.tools.requests.single().settings
         }
 
-        val empty = given("<resources/>\n")
-        val titled = given("<resources><string name=\"title\">Title</string></resources>\n")
+        val empty = given(temporary.resolve("empty"), "<resources/>\n")
+        val titled = given(temporary.resolve("titled"), "<resources><string name=\"title\">Title</string></resources>\n")
 
         assertThat(empty.beside.map { it.path.substringAfter("/repo/") to it.content }).containsExactly(BASE to BASE_CONTENT)
         assertThat(empty.resources.single()).endsWith("app/src/main/res")
@@ -730,7 +752,7 @@ class LintVerdictTest {
 
     @Test
     fun `reports outrun if a referenced file in the module changes after lint planning and replans the edit`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val base = lint.root.resolve(BASE).apply { parent.createDirectories() }
         base.writeText(BASE_CONTENT)
         lint.build.usual = lint.compiled
@@ -753,7 +775,7 @@ class LintVerdictTest {
 
     @Test
     fun `passes lint the Kotlin file and all 30 module files it references`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
         val main = lint.root.resolve("app/src/main/kotlin/app").createDirectories()
         repeat(30) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
         val content = "package app\n\nfun checks() {\n${(0 until 30).joinToString("") { "    helper$it()\n" }}}\n"
@@ -768,7 +790,7 @@ class LintVerdictTest {
 
     @Test
     fun `the analyzer trims and releases compiler sessions and trees cached by lint`() {
-        val lint = Linted()
+        val lint = Linted(temporary.resolve("lint"), lintJar)
 
         val before = lint.analyzer.release(listOf("unused"))
         lint.run()

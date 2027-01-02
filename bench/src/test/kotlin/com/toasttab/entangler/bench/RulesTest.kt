@@ -20,15 +20,15 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 class RulesTest {
     @TempDir
     lateinit var temporary: Path
 
     private fun fake(): FakeWorker =
-        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+        FakeWorker(temporary.toRealPath().resolve("bench").createDirectories())
 
     @Test
     fun `shows each top rule's sample share and analyzer time and groups the rest in one row`() {

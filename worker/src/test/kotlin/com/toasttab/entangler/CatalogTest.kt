@@ -20,6 +20,7 @@ import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.catalogReferences
 import com.toasttab.entangler.workspace.catalogVersions
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.tomlj.Toml
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,18 +28,19 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import kotlin.io.path.writeText
 
-private fun catalog(text: String): Path =
-    Files.createTempFile("catalog", ".toml").also {
-        it.toFile().deleteOnExit()
-        it.writeText(text)
-    }
+private fun catalog(directory: Path, text: String): Path =
+    directory.resolve("catalog.toml").also { it.writeText(text) }
 
 class CatalogTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `reads only the versions table`() {
         val versions =
             catalogVersions(
                 catalog(
+                    temporary,
                     """
                     [versions]
                     detekt = "2.0.0-alpha.8"
@@ -52,7 +54,7 @@ class CatalogTest {
 
                     [plugins]
                     kotlin = { id = "org.jetbrains.kotlin.jvm", version = "2.5.0" }
-                    """.trimIndent()
+                    """.trimIndent(),
                 )
             )
 
@@ -72,6 +74,7 @@ class CatalogTest {
             catalogReferences(
                 Toml.parse(
                     catalog(
+                        temporary,
                         """
                     [versions]
                     ktlint = "1.8.0"
@@ -86,7 +89,7 @@ class CatalogTest {
 
                     [plugins]
                     detekt = { id = "dev.detekt", version.ref = "detekt" }
-                        """.trimIndent()
+                        """.trimIndent(),
                     )
                 )
             )
@@ -102,12 +105,12 @@ class CatalogTest {
 
     @Test
     fun `returns no versions when the catalog has no versions table`() {
-        assertThat(catalogVersions(catalog("[libraries]\nplain = \"com.example:plain:1.0\"\n"))).isEmpty()
+        assertThat(catalogVersions(catalog(temporary, "[libraries]\nplain = \"com.example:plain:1.0\"\n"))).isEmpty()
     }
 
     @Test
     fun `only text and rich version tables can pin a version`() {
-        val versions = catalogVersions(catalog("[versions]\ndetekt = \"2.0.0\"\nrevision = 7\nopen = { reject = [\"1.0\"] }\n"))
+        val versions = catalogVersions(catalog(temporary, "[versions]\ndetekt = \"2.0.0\"\nrevision = 7\nopen = { reject = [\"1.0\"] }\n"))
 
         assertThat(versions).containsExactly("detekt", "2.0.0")
     }
@@ -115,7 +118,7 @@ class CatalogTest {
     @Test
     fun `returns no pins without a catalog and rereads pins when notified of a catalog change`() {
         val toolchain = Toolchain(SPANS, Duration.ofHours(1))
-        val written = catalog("[versions]\ndetekt = \"2.0.0\"\n")
+        val written = catalog(temporary, "[versions]\ndetekt = \"2.0.0\"\n")
         val absent = written.resolveSibling("absent.versions.toml")
         val first = toolchain.versions(written)
         written.writeText("[versions]\ndetekt = \"2.1.0\"\n")

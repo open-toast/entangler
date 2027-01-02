@@ -24,18 +24,23 @@ import com.toasttab.entangler.sync.parsed
 import com.toasttab.entangler.sync.sha256
 import org.gradle.api.Task
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.ObjectInputStream
 import java.net.URLClassLoader
-import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 import java.util.jar.JarOutputStream
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 
-class SpotlessTest {
-    private val checkout = Checkout()
+class SpotlessTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val checkout = Checkout(temporary.resolve("checkout").createDirectories())
     private val project = checkout.project
-    private val fetched = Files.createTempFile("ktlint", ".jar").toRealPath().toFile()
+    private val fetched = temporary.resolve("ktlint.jar").createFile().toRealPath().toFile()
 
     private fun format(name: String, steps: List<Any>, format: FormatExtension): Pair<String, FormatExtension> {
         val base = "spotless${name.replaceFirstChar(Char::uppercaseChar)}"
@@ -129,7 +134,7 @@ class SpotlessTest {
 
     @Test
     fun `finds Spotless jars through the steps' class loader`() {
-        val directory = Files.createTempDirectory("spotless-jars").toRealPath().toFile()
+        val directory = temporary.resolve("spotless-jars").createDirectories().toRealPath().toFile()
         val jars = listOf("spotless-lib-4.12.0.jar", "durian-core-1.2.0.jar", "kotlin-stdlib-2.5.0.jar").map { File(directory, it) }
         jars.forEach { JarOutputStream(it.outputStream()).close() }
         val classes = listOf(Step::class.java, Unit::class.java).map { it.protectionDomain.codeSource.location }

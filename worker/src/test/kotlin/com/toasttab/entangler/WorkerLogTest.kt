@@ -17,14 +17,17 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 
-class WorkerLogTest {
-    private val file = Files.createTempDirectory("worker-log").resolve("worker.log")
+class WorkerLogTest(
+    @TempDir temporary: Path
+) {
+    private val file = temporary.resolve("worker-log").createDirectories().resolve("worker.log")
     private var time = Instant.parse("2026-01-01T00:00:00Z")
     private val log = WorkerLog(file) { time }
 

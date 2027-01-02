@@ -20,22 +20,34 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import kotlin.io.path.createDirectories
 
-private val directory = Files.createTempDirectory("detekt-tool")
-private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
+class DetektToolTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("detekt-tool").createDirectories()
+    private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
 
-private val called =
-    directory.resolve("called.jar").also {
-        write(it, directory.resolve("called"), "Api" to "public class Api { public static int one() { return 1; } }")
-    }
+    private val called =
+        directory.resolve("called.jar").also {
+            write(it, directory.resolve("called"), "Api" to "public class Api { public static int one() { return 1; } }")
+        }
 
-private fun file(index: Int, baseline: String? = null): ToolRequest<DetektSettings> =
-    request("shared", directory, jar, "package app\n\nfun unknown(): Int = missing${index}x()\n", "src/main/kotlin/app/File$index.kt", baseline)
+    private fun file(index: Int, baseline: String? = null): ToolRequest<DetektSettings> =
+        request(
+            "shared",
+            directory,
+            jar,
+            "package app\n\nfun unknown(): Int = missing${index}x()\n",
+            "src/main/kotlin/app/File$index.kt",
+            baseline,
+        )
 
-class DetektToolTest {
     @Test
     fun `skips rules and reports the error location for syntax or compiler errors`() {
         DetektTool().use { tool ->

@@ -23,15 +23,20 @@ import com.toasttab.entangler.sync.at
 import com.toasttab.entangler.sync.sha256
 import org.gradle.api.Task
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 
 private const val RULES = "version: v2\nlint:\n  use:\n    - STANDARD\n"
 
-class BufTest {
-    private val checkout = Checkout()
+class BufTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary.resolve("checkout").createDirectories())
     private val project = checkout.project
-    private val exe = Files.createTempFile("buf", ".exe").toRealPath().toFile()
+    private val exe = temporary.resolve("buf.exe").createFile().toRealPath().toFile()
 
     private fun lint(protobuf: Boolean, v1: Boolean = false, config: File? = checkout.file("buf.yaml", RULES)) {
         project.tasks.register("bufLint", LintTask::class.java) {

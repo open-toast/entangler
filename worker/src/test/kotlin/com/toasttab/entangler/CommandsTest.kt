@@ -32,6 +32,7 @@ import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -44,8 +45,10 @@ private const val STARTS =
     "entangler works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +
         "checkout, its Gradle builds are synced in the background, which takes a minute or two.\n"
 
-class CommandsTest {
-    private val synced = SyncedRepository()
+class CommandsTest(
+    @TempDir temporary: Path
+) {
+    private val synced = SyncedRepository(temporary.resolve("synced"))
     private val home = synced.home
     private val user: Path = synced.base.resolve("user").createDirectories()
     private val settings = Settings(home, emptyMap())
@@ -85,7 +88,7 @@ class CommandsTest {
             Toolchain(SPANS, Duration.ZERO),
             emptyList(),
         ) { 0 }
-    private val elsewhere = SyncedEngine("""{"path": ":", "dir": ""}""", """{"path": ":app", "dir": "app"}""")
+    private val elsewhere = SyncedEngine(temporary.resolve("elsewhere"), """{"path": ":", "dir": ""}""", """{"path": ":app", "dir": "app"}""")
     private val commands =
         Commands(
             home,

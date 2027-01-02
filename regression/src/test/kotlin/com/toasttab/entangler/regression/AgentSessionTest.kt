@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.InstantSource
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private const val STARTED = """{"type":"system","session_id":"session-1"}"""
@@ -70,8 +71,10 @@ class AgentSessionTest {
     @TempDir
     lateinit var temporary: Path
 
+    private var directories = 0
+
     private fun judged(report: String = PASSING, vararg events: String): Judged =
-        Judged(Files.createTempDirectory(temporary, "agent"), report, *events)
+        Judged(temporary.resolve("agent${directories++}").createDirectories(), report, *events)
 
     @Test
     fun `runs Claude Code headless on haiku with only the shell and streams events`() {

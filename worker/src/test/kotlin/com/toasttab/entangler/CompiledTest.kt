@@ -19,9 +19,10 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Compiled
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.writeText
 
 private const val ROOT = """{"path": ":", "dir": ""}"""
@@ -39,8 +40,10 @@ private fun tasked(jar: Path): String =
         "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]}, "classpaths": {"compileDebugKotlin": ["$jar"]},
         "outputs": {"compileDebugKotlin": "app/build/out/debug"}, "sections": {"lint": {"agp": "9.5.1"}}}"""
 
-class CompiledTest {
-    private val engine = SyncedEngine(ROOT, APP)
+class CompiledTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val engine = SyncedEngine(temporary.resolve("engine"), ROOT, APP)
     private val module: Path = engine.synced.worktree.root.resolve("app")
     private val file: Path = module.resolve("src/main/kotlin").createDirectories().resolve("A.kt")
     private val compiled = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), engine.wirings, engine.host, emptyList())
@@ -102,8 +105,8 @@ class CompiledTest {
 
     @Test
     fun `prints the synced compile task and classpath but uses the lint model for lint`() {
-        val jar = Files.createTempFile("library", ".jar").toRealPath()
-        val tasked = SyncedEngine(ROOT, tasked(jar))
+        val jar = temporary.resolve("library.jar").createFile().toRealPath()
+        val tasked = SyncedEngine(temporary.resolve("tasked"), ROOT, tasked(jar))
         val root = tasked.synced.worktree.root
         val source = root.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
         val read = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), tasked.wirings, tasked.host, emptyList())
@@ -121,7 +124,7 @@ class CompiledTest {
 
     @Test
     fun `reports that the classpath needs a sync after a build script change without requesting one`() {
-        val scripted = SyncedEngine(SCRIPTED_ROOT, SCRIPTED_APP)
+        val scripted = SyncedEngine(temporary.resolve("scripted"), SCRIPTED_ROOT, SCRIPTED_APP)
         val main = scripted.synced.main
         val source = main.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
         val read = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), scripted.wirings, scripted.host, emptyList())
@@ -138,7 +141,7 @@ class CompiledTest {
 
     @Test
     fun `waits for the current sync before printing file details`() {
-        val scripted = SyncedEngine(SCRIPTED_ROOT, SCRIPTED_APP)
+        val scripted = SyncedEngine(temporary.resolve("scripted"), SCRIPTED_ROOT, SCRIPTED_APP)
         val main = scripted.synced.main
         val source = main.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
         val read = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), scripted.wirings, scripted.host, emptyList())
@@ -165,7 +168,7 @@ class CompiledTest {
 
     @Test
     fun `reports files outside a checkout without requesting a sync`() {
-        val outside = Files.createTempDirectory("outside").toRealPath().resolve("A.kt")
+        val outside = temporary.resolve("outside").createDirectories().toRealPath().resolve("A.kt")
 
         assertThat(compiled.print(outside, lint = false)).isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n")
         assertThat(engine.wirings.underWay()).isEqualTo(0)

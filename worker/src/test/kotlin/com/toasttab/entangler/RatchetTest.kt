@@ -24,6 +24,8 @@ import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import com.toasttab.entangler.workspace.git
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -55,8 +57,8 @@ spotless {
 }
 """
 
-private fun ratcheted(): FormattedRepository {
-    val build = FormattedBuild(RULES, more = RATCHETED)
+private fun ratcheted(directory: Path): FormattedRepository {
+    val build = FormattedBuild(directory, RULES, more = RATCHETED)
     listOf(OLD, EXCUSED).forEach { build.root.resolve(it).writeText(LONG) }
     return FormattedRepository(build, "base", "src/main/kotlin/kept/")
 }
@@ -68,9 +70,12 @@ private fun FormattedRepository.rules(relPath: String, content: String): List<St
     verdict(relPath, content).findings.map { it.rule }
 
 class RatchetTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `matches the Spotless check task for each file when ratcheting from a commit`() {
-        val repository = ratcheted()
+        val repository = ratcheted(temporary)
         val root = repository.build.root
 
         val untouched = gradleOf(root, "spotlessCheck").build().output

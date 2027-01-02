@@ -20,8 +20,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 private const val TRACKED =
     "app/src/main/kotlin/A.kt\napp/src/main/kotlin/B.kt\napp/src/test/kotlin/ATest.kt\nlib/src/main/kotlin/C.kt\nbuild.kt\n"
@@ -40,7 +40,7 @@ class CoverageTest {
     lateinit var temporary: Path
 
     private fun fake(): FakeWorker =
-        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+        FakeWorker(temporary.toRealPath().resolve("bench").createDirectories())
 
     @Test
     fun `groups tracked files by source set from the path and skips exclusions`() {

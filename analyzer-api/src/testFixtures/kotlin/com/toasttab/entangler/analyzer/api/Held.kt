@@ -20,7 +20,7 @@ import java.lang.management.ManagementFactory
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 import javax.management.ObjectName
 import kotlin.io.path.deleteIfExists
@@ -37,8 +37,7 @@ class Watched(
  * Once the JVM has [passedOn] cleared references and the compiler has [rested], dump the heap without another GC. A new
  * collection can leave pending references that look like leaks.
  */
-fun held(watched: List<Watched>): List<String> {
-    val directory = Files.createTempDirectory("held")
+fun held(directory: Path, watched: List<Watched>): List<String> {
     val dump = directory.resolve("heap.hprof")
     try {
         val diagnostics = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java)
@@ -55,7 +54,6 @@ fun held(watched: List<Watched>): List<String> {
         }
     } finally {
         dump.deleteIfExists()
-        directory.deleteIfExists()
     }
 }
 

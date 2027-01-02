@@ -29,6 +29,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.ZipFile
+import kotlin.io.path.createFile
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -69,6 +70,7 @@ internal class Given(
 )
 
 internal class Shapes(
+    private val temporary: Path,
     private val installation: Installation,
     private val environment: Map<String, String>,
     private val home: String,
@@ -158,7 +160,7 @@ internal class Shapes(
         asked.getOrPut("$project:$task") { ask(project, task) }
 
     private fun ask(project: String, task: String): Given {
-        val written = Files.createTempFile("compiler-inputs", ".txt")
+        val written = temporary.resolve("compiler-inputs.txt").createFile()
         try {
             scripted(COMPILER_INPUTS) {
                 gradle(listOf("--no-configuration-cache", "-I", it.toString(), "$project:compilerInputs", "-Pcompiles=$task", "-Pinto=$written"))
@@ -172,7 +174,7 @@ internal class Shapes(
     }
 
     fun resolved(project: String, task: String): List<Path> {
-        val written = Files.createTempFile("detekt-libraries", ".txt")
+        val written = temporary.resolve("detekt-libraries.txt").createFile()
         try {
             scripted(DETEKT_LIBRARIES) {
                 gradle(
@@ -203,7 +205,7 @@ internal class Shapes(
     }
 
     private fun scripted(script: String, work: (Path) -> Unit) {
-        val written = Files.createTempFile("shapes", ".init.gradle")
+        val written = temporary.resolve("shapes.init.gradle").createFile()
         try {
             written.writeText(script)
             work(written)

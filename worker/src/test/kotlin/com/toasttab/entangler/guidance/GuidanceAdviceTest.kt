@@ -26,11 +26,14 @@ import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.log.CheckTimings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.InstantSource
 import kotlin.io.path.writeText
 
-internal class GuidanceAdviceTest : GuidanceSetup() {
+internal class GuidanceAdviceTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `check on a directory checks files the branch changed under it`() {
         sync()

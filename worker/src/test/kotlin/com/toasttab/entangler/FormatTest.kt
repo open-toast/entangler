@@ -26,6 +26,7 @@ import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -44,8 +45,10 @@ private const val UNABLE = "entangler: format incomplete: 1 file, 0 rewritten, 0
 private fun passed(rewritten: Int): String =
     "entangler: format passed: 1 file, $rewritten rewritten, 0 with problems left, 0 not formatted\n"
 
-class FormatTest {
-    private val synced = SyncedRepository()
+class FormatTest(
+    @TempDir temporary: Path
+) {
+    private val synced = SyncedRepository(temporary)
     private val file = synced.main.resolve("app/src/A.kt").also { it.parent.createDirectories() }
     private val seen = mutableListOf<Target>()
 

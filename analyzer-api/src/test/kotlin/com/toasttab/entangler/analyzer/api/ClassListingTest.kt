@@ -17,6 +17,7 @@ package com.toasttab.entangler.analyzer.api
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,8 +33,10 @@ private const val WRITTEN = 1_700_000_000_000L
 private val LONG_AFTER: Instant = Instant.ofEpochMilli(WRITTEN + 60_000)
 private val JUST_AFTER: Instant = Instant.ofEpochMilli(WRITTEN + 1_000)
 
-private class Compiled {
-    val classes: Path = Files.createTempDirectory("class-listing").toRealPath().resolve("classes")
+private class Compiled(
+    directory: Path
+) {
+    val classes: Path = directory.createDirectories().toRealPath().resolve("classes")
     val nested: Path = classes.resolve("app/deep")
     val kept: Path = write("app/deep/Kept.class", "kept")
     val gone: Path = write("app/deep/Gone.class", "gone")
@@ -62,9 +65,12 @@ private class Compiled {
 }
 
 class ClassListingTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `an unchanged class directory keeps its listing current and produces the same fingerprint`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val listed = compiled.listed()
 
         assertThat(listed.current()).isTrue()
@@ -76,7 +82,7 @@ class ClassListingTest {
 
     @Test
     fun `deleting a nested class file invalidates the listing and changes its key`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val listed = compiled.listed()
 
         compiled.gone.deleteExisting()
@@ -88,8 +94,8 @@ class ClassListingTest {
 
     @Test
     fun `adding a class in a nested or new package invalidates the listing and changes its key`() {
-        val added = Compiled()
-        val packaged = Compiled()
+        val added = Compiled(temporary.resolve("added"))
+        val packaged = Compiled(temporary.resolve("packaged"))
         val listings = listOf(added.listed(), packaged.listed())
 
         added.write("app/deep/Added.class", "added")
@@ -101,7 +107,7 @@ class ClassListingTest {
 
     @Test
     fun `rewriting a module marker changes the listing key even if directory timestamps stay the same`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val listed = compiled.listed()
 
         Files.setLastModifiedTime(compiled.marker, FileTime.fromMillis(WRITTEN + 9_000))
@@ -112,7 +118,7 @@ class ClassListingTest {
 
     @Test
     fun `rewriting a class in place changes the directory fingerprint`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val listed = compiled.listed()
 
         Files.setLastModifiedTime(compiled.kept, FileTime.fromMillis(WRITTEN + 9_000))
@@ -127,7 +133,7 @@ class ClassListingTest {
 
     @Test
     fun `detects a same-size class replacement with unchanged file and directory mtimes`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val listed = compiled.listed()
 
         val replacement = compiled.write("app/deep/Kept.class.new", "tpek")
@@ -140,7 +146,7 @@ class ClassListingTest {
 
     @Test
     fun `trusts a directory listing only after 2 s without changes`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val written = Instant.now()
 
         assertThat(ClassListing.of(listOf(compiled.classes), written).unsettled).isEqualTo(compiled.classes)
@@ -152,8 +158,8 @@ class ClassListingTest {
     @Test
     fun `reports that the listing settles 2 s after the last change to any unsettled entry`() {
         val began = Instant.now()
-        val first = Compiled()
-        val second = Compiled()
+        val first = Compiled(temporary.resolve("first"))
+        val second = Compiled(temporary.resolve("second"))
         val written = Instant.now()
 
         val both = ClassListing.of(listOf(first.classes, second.classes), written)
@@ -166,7 +172,7 @@ class ClassListingTest {
 
     @Test
     fun `without ctime the listing uses sizes and mtimes but never trusts the directory`() {
-        val archive = Files.createTempDirectory("class-listing").resolve("classes.zip")
+        val archive = temporary.resolve("classes.zip")
         FileSystems.newFileSystem(archive, mapOf("create" to "true")).use { files ->
             val classes = files.getPath("/classes")
             classes.resolve("app").createDirectories().resolve("Kept.class").writeText("kept")
@@ -184,7 +190,7 @@ class ClassListingTest {
 
     @Test
     fun `detects a class added in the same clock tick as the listing despite an unchanged directory timestamp`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val listed = compiled.listed(JUST_AFTER)
 
         compiled.write("app/deep/Added.class", "added")
@@ -195,7 +201,7 @@ class ClassListingTest {
 
     @Test
     fun `tracks a non-directory entry until a build turns it into a directory`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val unbuilt = compiled.classes.resolveSibling("unbuilt")
         val file = compiled.classes.resolveSibling("classes.txt").also { it.writeText("no directory") }
         val listed = ClassListing.of(listOf(compiled.classes, unbuilt, file), LONG_AFTER)
@@ -209,7 +215,7 @@ class ClassListingTest {
 
     @Test
     fun `deleting a class directory invalidates its listing`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val listed = compiled.listed()
 
         compiled.classes.toFile().deleteRecursively()
@@ -220,8 +226,8 @@ class ClassListingTest {
 
     @Test
     fun `a combined listing stays current only while both listings do`() {
-        val one = Compiled()
-        val other = Compiled()
+        val one = Compiled(temporary.resolve("one"))
+        val other = Compiled(temporary.resolve("other"))
         val both = one.listed() + other.listed()
 
         val before = both.current()
@@ -235,7 +241,7 @@ class ClassListingTest {
 
     @Test
     fun `distinguishes packages with unreadable directories or files from empty packages`() {
-        val compiled = Compiled()
+        val compiled = Compiled(temporary)
         val before = compiled.listed().contents
 
         Files.setPosixFilePermissions(compiled.nested, PosixFilePermissions.fromString("--x------"))

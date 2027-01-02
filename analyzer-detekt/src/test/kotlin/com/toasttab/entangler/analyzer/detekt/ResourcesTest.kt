@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.ResourceClass
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.file.Files
@@ -38,9 +39,10 @@ private fun unresolved(name: String): String =
     "Unresolved reference '$name'."
 
 private class Resources(
+    base: Path,
     vararg fields: String
 ) {
-    val root: Path = Files.createTempDirectory("resources").toRealPath()
+    val root: Path = base.createDirectories().toRealPath()
     val directory: Path = root.resolve("app/src/main/res")
     val jar: Path = root.resolve("app/build/r/release/R.jar")
     val set = Unbuilt("app", "release resource class", listOf(directory), TASK, "")
@@ -93,9 +95,12 @@ private fun classFile(vararg names: String): ByteArray {
 }
 
 class ResourcesTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `flags a stale resource class if a newer values file declares a name missing from the jar`() {
-        val resources = Resources("app_name")
+        val resources = Resources(temporary, "app_name")
         resources.file(STRINGS, """<resources><string name="app_name">App</string><string name="sent.ok">Sent</string></resources>""")
 
         assertThat(resources.behind("missing", "sent_ok")).containsExactly(resources.set.copy(behind = "$STRINGS, which declares sent_ok"))
@@ -103,7 +108,7 @@ class ResourcesTest {
 
     @Test
     fun `does not flag stale resources for names in the jar, older files or undeclared names`() {
-        val resources = Resources("app_name", "early")
+        val resources = Resources(temporary, "app_name", "early")
         resources.file(STRINGS, """<resources><string name="app_name">App</string></resources>""")
         resources.file(
             "app/src/main/res/values-fr/strings.xml",
@@ -119,7 +124,7 @@ class ResourcesTest {
 
     @Test
     fun `ignores fields of other classes in the resource jar`() {
-        val resources = Resources()
+        val resources = Resources(temporary)
         resources.file(STRINGS, """<resources><string name="elsewhere">There</string></resources>""")
 
         assertThat(resources.behind("elsewhere")).hasSize(1)
@@ -127,10 +132,10 @@ class ResourcesTest {
 
     @Test
     fun `does not flag stale resources if the jar is missing or unreadable`() {
-        val gone = Resources()
+        val gone = Resources(temporary.resolve("gone"))
         gone.file(STRINGS, """<resources><string name="sent">Sent</string></resources>""")
         Files.delete(gone.jar)
-        val broken = Resources()
+        val broken = Resources(temporary.resolve("broken"))
         broken.file(STRINGS, """<resources><string name="sent">Sent</string></resources>""")
         broken.jar.writeText("not a jar")
         Files.setLastModifiedTime(broken.jar, FileTime.fromMillis(GENERATED))
@@ -141,7 +146,7 @@ class ResourcesTest {
 
     @Test
     fun `a file outside values declares its own name and the ids it defines`() {
-        val resources = Resources()
+        val resources = Resources(temporary)
         val layout =
             resources.file(
                 "app/src/main/res/layout-land/order_row.xml",
@@ -158,7 +163,7 @@ class ResourcesTest {
 
     @Test
     fun `values files declare element names and styleable attributes by styleable name but no file name`() {
-        val resources = Resources()
+        val resources = Resources(temporary)
         val values =
             resources.file(
                 "app/src/main/res/values/attrs.xml",
@@ -175,7 +180,7 @@ class ResourcesTest {
 
     @Test
     fun `reports each resource class once for the first name in error order`() {
-        val resources = Resources()
+        val resources = Resources(temporary)
         resources.file(STRINGS, """<resources><string name="first">1</string><string name="second">2</string></resources>""")
         val other =
             ResourceClass(resources.set.copy(module = "lib", sources = listOf(resources.root.resolve("lib/src/main/res"))), resources.jar)

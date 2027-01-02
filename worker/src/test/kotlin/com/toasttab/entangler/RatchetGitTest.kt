@@ -28,6 +28,7 @@ import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -67,6 +68,7 @@ private enum class Question(
 private const val GIT_COMMAND = 4
 
 private class Ratcheting(
+    directory: Path,
     held: String = AS_HELD,
     format: String? = null,
     before: Ratcheting.() -> Unit = {}
@@ -76,9 +78,10 @@ private class Ratcheting(
     val ran = mutableListOf<String>()
     private val engine =
         SyncedEngine(
+            directory,
             """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["lib.jar"], "formats": [$RATCHETING]}}}""",
             """{"path": ":app", "dir": "app"}""",
-            mapOf("held" to NO_STEP_FILES)
+            mapOf("held" to NO_STEP_FILES),
         )
     private val host =
         object : Host by engine.host {
@@ -215,9 +218,12 @@ private fun assertUnanswered(question: Question, verdict: Verdict, why: String) 
 }
 
 class RatchetGitTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `skips files matching the ratchet commit and checks changed, new and tracked files absent from it`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
 
         val same = read(ratcheting.plan(HELD))
         val changed = read(ratcheting.plan(HELD, "class Changed\n"))
@@ -231,8 +237,8 @@ class RatchetGitTest {
     @Test
     fun `ratchet decisions match git and the worker hashes only files git stores unchanged`() {
         val asked =
-            CONVERTINGS.map { converting ->
-                val ratcheting = Ratcheting(converting.held, converting.format, converting.before)
+            CONVERTINGS.mapIndexed { index, converting ->
+                val ratcheting = Ratcheting(temporary.resolve("converting$index"), converting.held, converting.format, converting.before)
                 val contents = ASKED_ABOUT + converting.more
                 val read = contents.map { read(ratcheting.plan(HELD, it)) }
                 val namedByGit = ratcheting.ran.count { it == "hash-object" }
@@ -246,7 +252,7 @@ class RatchetGitTest {
 
     @Test
     fun `each batch queries git once per directory and once for the hash format and lets git hash each converted file`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
         val added = listOf("src/Added.kt", "src/More.kt", "src/Ignored.kt", "src/other/Added.kt")
         added.forEach(ratcheting::write)
         ratcheting.write(".git/info/exclude", "src/Ignored.kt\n")
@@ -296,7 +302,7 @@ class RatchetGitTest {
 
     @Test
     fun `checks git ignores separately once for a file added after the directory check`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
         ratcheting.write("src/Added.kt")
         ratcheting.write(".git/info/exclude", "src/Late*.kt\n")
 
@@ -311,7 +317,7 @@ class RatchetGitTest {
 
     @Test
     fun `treats the ratchet commit as missing only if git's exit code says so`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
         ratcheting.scripted[Question.COMMIT] = { ended(1) }
 
         val reason = read(ratcheting.plan(HELD))
@@ -321,7 +327,7 @@ class RatchetGitTest {
 
     @Test
     fun `reports an unsettled run if any ratchet git query times out`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
 
         Question.entries.forEach { question ->
             val verdict = ratcheting.unanswered(question) { ended(TIMED_OUT) }
@@ -332,7 +338,7 @@ class RatchetGitTest {
 
     @Test
     fun `reports an unsettled run if git cannot start for any ratchet query`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
 
         Question.entries.forEach { question ->
             val verdict = ratcheting.unanswered(question) { throw IOException("error=23, Too many open files in system") }
@@ -343,7 +349,7 @@ class RatchetGitTest {
 
     @Test
     fun `reports git's output when any ratchet query fails`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
 
         Question.entries.forEach { question ->
             val verdict = ratcheting.unanswered(question) { ended(128, "fatal: unable to read tree\nmore\n") }
@@ -354,7 +360,7 @@ class RatchetGitTest {
 
     @Test
     fun `retries git on the next plan instead of caching a missing answer`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
 
         Question.entries.forEach { question ->
             val _ = ratcheting.unanswered(question) { ended(TIMED_OUT) }
@@ -367,7 +373,7 @@ class RatchetGitTest {
 
     @Test
     fun `skips formatting and explains why when git gives no answer`() {
-        val ratcheting = Ratcheting()
+        val ratcheting = Ratcheting(temporary)
         ratcheting.scripted[Question.COMMIT] = { ended(TIMED_OUT) }
 
         val formatted = ratcheting.format(HELD)

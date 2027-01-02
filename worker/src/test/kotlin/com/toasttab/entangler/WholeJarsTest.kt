@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.WholeJars
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,6 +28,7 @@ import java.time.LocalDateTime
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipFile
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.io.path.outputStream
@@ -62,8 +64,10 @@ private fun held(jar: Path): List<Pair<Long, List<Byte>>>? =
         null
     }
 
-class WholeJarsTest {
-    private val directory = Files.createTempDirectory("whole")
+class WholeJarsTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("whole").createDirectories()
     private val copies = directory.resolve("copies")
     private var time = Duration.ZERO
     private val whole = WholeJars(Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now), copies) { time }

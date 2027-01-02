@@ -32,9 +32,9 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -97,7 +97,7 @@ class HooksTest {
     lateinit var temporary: Path
 
     private fun fake(): FakeWorker =
-        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+        FakeWorker(temporary.toRealPath().resolve("bench").createDirectories())
 
     @Test
     fun `a Claude Code session reads, edits, runs commands and stops twice`() {

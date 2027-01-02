@@ -19,7 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
@@ -57,9 +57,12 @@ private fun kotlinClasses(work: Path, classes: Path, vararg files: Pair<String, 
 }
 
 class ClassDirectoryTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `a new detekt setup resolves the current classes after a class directory is rebuilt`() {
-        val directory = Files.createTempDirectory("class-directory")
+        val directory = temporary.resolve("class-directory").createDirectories()
         val classes = directory.resolve("classes")
         kotlinClasses(
             directory.resolve("first"),

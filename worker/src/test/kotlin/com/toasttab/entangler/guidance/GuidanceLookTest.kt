@@ -26,13 +26,14 @@ import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.corrupt
 import com.toasttab.entangler.gitAt
 import com.toasttab.entangler.harness.NOTHING
-import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.UNREAD_HEAD
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
@@ -43,7 +44,9 @@ import kotlin.io.path.deleteExisting
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-internal class GuidanceLookTest : GuidanceSetup() {
+internal class GuidanceLookTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `checks changed files in batches and picks up the rest on the next pass`() {
         sync()
@@ -646,7 +649,7 @@ internal class GuidanceLookTest : GuidanceSetup() {
     @Test
     fun `assigns local shell edits to the session even when the command names a path in another checkout`() {
         sync()
-        val there = linkedTo(synced.main).root
+        val there = linked().root
         val naming = shell("python3 rewrite.py $there/notes.txt")
         hook("SessionStart")
         hook("SessionStart", session = "other")

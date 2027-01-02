@@ -20,8 +20,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 private const val JAVA = "/jdk/bin/java --enable-native-access=ALL-UNNAMED -classpath /x/evals.jar com.toasttab.entangler.evals.MainKt project"
 
@@ -47,7 +47,7 @@ class StopTest {
     lateinit var given: Path
 
     private fun temporary(): Path =
-        Files.createTempDirectory(given.toRealPath(), "evals")
+        given.toRealPath().resolve("evals").createDirectories()
 
     @Test
     fun `selects matrix runners, checkout sessions, their descendants and Gradle daemons`() {

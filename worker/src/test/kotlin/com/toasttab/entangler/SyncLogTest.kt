@@ -19,15 +19,18 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.SyncEntry
 import com.toasttab.entangler.workspace.SyncLog
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readLines
 
-class SyncLogTest {
-    private val directory = Files.createTempDirectory("sync-log")
+class SyncLogTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("sync-log").createDirectories()
     private val journal = Journal(directory, "syncs")
     private var time = Instant.parse("2026-01-01T00:00:00Z")
     private val log = SyncLog(journal) { time }

@@ -17,12 +17,16 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 
-class SettingsTest {
-    private val home = homeAt(Files.createTempDirectory("settings").resolve("tool"))
+class SettingsTest(
+    @TempDir temporary: Path
+) {
+    private val home = homeAt(temporary.resolve("settings").createDirectories().resolve("tool"))
     private val settings = Settings(home, emptyMap())
 
     @Test

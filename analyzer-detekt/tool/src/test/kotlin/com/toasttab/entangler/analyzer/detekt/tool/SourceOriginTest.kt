@@ -27,7 +27,9 @@ import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.telling
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.InstantSource
@@ -39,7 +41,6 @@ import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
 
-private val directory = Files.createTempDirectory("source-origin")
 private val stdlib = Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toString()
 
 private const val RULE =
@@ -123,85 +124,97 @@ private fun compiled(work: Path, classes: Path, classpath: String, vararg files:
     return classes
 }
 
-private val rules: Path by lazy {
-    val classes = compiled(directory.resolve("rule"), directory.resolve("rules"), System.getProperty("java.class.path"), "Origins.kt" to RULE)
-    classes.resolve("META-INF/services").createDirectories().resolve("dev.detekt.api.RuleSetProvider").writeText("planted.Origins\n")
-    classes
-}
-private val config: Path by lazy {
-    directory.resolve("detekt.yml").also { it.writeText("origins:\n  CallOutsideSources:\n    active: true\n") }
-}
-private val ownClasses: Path by lazy {
-    compiled(
-        directory.resolve("own-src"),
-        directory.resolve("own"),
-        stdlib,
-        "app/Sibling.kt" to SIBLING,
-        "app/deep/Deep.kt" to DEEP
-    )
-}
-private val earlierClasses: Path by lazy {
-    compiled(
-        directory.resolve("earlier-src"),
-        directory.resolve("earlier"),
-        stdlib,
-        "app/Stepped.kt" to STEPPED_COMPILED,
-        "app/Named.kt" to NAMED_COMPILED
-    )
-}
-private val partClasses: Path by lazy {
-    compiled(
-        directory.resolve("part-src"),
-        directory.resolve("part"),
-        stdlib,
-        "app/Stepped.kt" to STEPPED_COMPILED,
-        "app/Named.kt" to PART_COMPILED
-    )
-}
-private val holderClasses: Path by lazy {
-    compiled(directory.resolve("holder-src"), directory.resolve("holder"), stdlib, "app/Holder.kt" to HOLDER_COMPILED)
-}
-private val earlierJar: Path by lazy {
-    val jar = directory.resolve("earlier.jar")
-    JarOutputStream(jar.outputStream()).use { out ->
-        Files.walk(earlierClasses).use { files ->
-            files.filter { it.isRegularFile() }.forEach { file ->
-                out.putNextEntry(JarEntry(earlierClasses.relativize(file).joinToString("/")))
-                out.write(file.readBytes())
-                out.closeEntry()
+private class CompiledOrigins(
+    val directory: Path
+) {
+    val rules: Path by lazy {
+        val classes =
+            compiled(
+                directory.resolve("rule"),
+                directory.resolve("rules"),
+                System.getProperty("java.class.path"),
+                "Origins.kt" to RULE,
+            )
+        classes.resolve("META-INF/services").createDirectories().resolve("dev.detekt.api.RuleSetProvider").writeText("planted.Origins\n")
+        classes
+    }
+    val config: Path by lazy {
+        directory.resolve("detekt.yml").also { it.writeText("origins:\n  CallOutsideSources:\n    active: true\n") }
+    }
+    val ownClasses: Path by lazy {
+        compiled(
+            directory.resolve("own-src"),
+            directory.resolve("own"),
+            stdlib,
+            "app/Sibling.kt" to SIBLING,
+            "app/deep/Deep.kt" to DEEP
+        )
+    }
+    val earlierClasses: Path by lazy {
+        compiled(
+            directory.resolve("earlier-src"),
+            directory.resolve("earlier"),
+            stdlib,
+            "app/Stepped.kt" to STEPPED_COMPILED,
+            "app/Named.kt" to NAMED_COMPILED
+        )
+    }
+    val partClasses: Path by lazy {
+        compiled(
+            directory.resolve("part-src"),
+            directory.resolve("part"),
+            stdlib,
+            "app/Stepped.kt" to STEPPED_COMPILED,
+            "app/Named.kt" to PART_COMPILED
+        )
+    }
+    val holderClasses: Path by lazy {
+        compiled(directory.resolve("holder-src"), directory.resolve("holder"), stdlib, "app/Holder.kt" to HOLDER_COMPILED)
+    }
+    val earlierJar: Path by lazy {
+        val jar = directory.resolve("earlier.jar")
+        JarOutputStream(jar.outputStream()).use { out ->
+            Files.walk(earlierClasses).use { files ->
+                files.filter { it.isRegularFile() }.forEach { file ->
+                    out.putNextEntry(JarEntry(earlierClasses.relativize(file).joinToString("/")))
+                    out.write(file.readBytes())
+                    out.closeEntry()
+                }
             }
         }
+        jar
     }
-    jar
-}
-private val dependency: Path by lazy {
-    compiled(directory.resolve("dep-src"), directory.resolve("dep"), stdlib, "lib/Dependency.kt" to DEPENDENCY)
+    val dependency: Path by lazy {
+        compiled(directory.resolve("dep-src"), directory.resolve("dep"), stdlib, "lib/Dependency.kt" to DEPENDENCY)
+    }
+
+    val titledClasses: Path by lazy {
+        compiled(directory.resolve("titled-src"), directory.resolve("titled"), stdlib, "lib/Titled.kt" to TITLED_COMPILED)
+    }
+
+    val labelledClasses: Path by lazy {
+        compiled(directory.resolve("labelled-src"), directory.resolve("labelled"), stdlib, "lib/Labelled.kt" to LABELLED_COMPILED)
+    }
+
+    val severalClasses: Path by lazy {
+        compiled(directory.resolve("several-src"), directory.resolve("several"), stdlib, "lib/Several.kt" to SEVERAL)
+    }
 }
 
-private val titledClasses: Path by lazy {
-    compiled(directory.resolve("titled-src"), directory.resolve("titled"), stdlib, "lib/Titled.kt" to TITLED_COMPILED)
-}
-
-private val labelledClasses: Path by lazy {
-    compiled(directory.resolve("labelled-src"), directory.resolve("labelled"), stdlib, "lib/Labelled.kt" to LABELLED_COMPILED)
-}
-
-private val severalClasses: Path by lazy {
-    compiled(directory.resolve("several-src"), directory.resolve("several"), stdlib, "lib/Several.kt" to SEVERAL)
-}
+private lateinit var compiled: CompiledOrigins
 
 private fun asked(
     content: String,
     own: List<DetektSource>,
     beside: List<DetektSource> = emptyList(),
-    classes: Path = ownClasses,
+    classes: Path = compiled.ownClasses,
     name: String = "Caller.kt",
     environment: String = "origins",
 ): ToolRequest<DetektSettings> =
     ToolRequest(
-        path = directory.resolve("src/main/kotlin/app/$name").toString(),
+        path = compiled.directory.resolve("src/main/kotlin/app/$name").toString(),
         content = content,
-        checkout = directory.toString(),
+        checkout = compiled.directory.toString(),
         environment = environment,
         limit = 4,
         settings =
@@ -210,11 +223,11 @@ private fun asked(
             errorsOnly = false,
             own = own,
             beside = beside,
-            configs = listOf(config.toString()),
+            configs = listOf(compiled.config.toString()),
             buildUponDefaultConfig = true,
-            plugins = listOf(rules.toString()),
+            plugins = listOf(compiled.rules.toString()),
             pluginsName = "origins",
-            classpath = listOf(classes.toString(), dependency.toString(), stdlib),
+            classpath = listOf(classes.toString(), compiled.dependency.toString(), stdlib),
             friends = listOf(classes.toString()),
             jvmTarget = "21",
             compiler = DetektCompiler.PLAIN,
@@ -248,9 +261,9 @@ class SourceOriginTest {
     fun `rules see a task source function as source even if its compiled signature differs`() {
         val task = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", NAMED))
         DetektTool().use { tool ->
-            val alone = tool.analyze(asked(STEPPING, emptyList(), classes = earlierClasses))
-            val together = tool.analyze(asked(STEPPING, task, classes = earlierClasses))
-            val again = tool.analyze(asked(STEPPING, task, classes = earlierClasses))
+            val alone = tool.analyze(asked(STEPPING, emptyList(), classes = compiled.earlierClasses))
+            val together = tool.analyze(asked(STEPPING, task, classes = compiled.earlierClasses))
+            val again = tool.analyze(asked(STEPPING, task, classes = compiled.earlierClasses))
 
             assertThat(told(alone)).containsExactly("3 stepped { it + 1 } is declared in LIBRARY", "3 named { it + 2 } is declared in LIBRARY")
             assertThat(told(together)).isEmpty()
@@ -264,8 +277,8 @@ class SourceOriginTest {
     fun `rules see the task's source function even when a jar has a different compiled signature`() {
         val task = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", NAMED))
         DetektTool().use { tool ->
-            val together = tool.analyze(asked(STEPPING, task, classes = earlierJar))
-            val again = tool.analyze(asked(STEPPING, task, classes = earlierJar))
+            val together = tool.analyze(asked(STEPPING, task, classes = compiled.earlierJar))
+            val again = tool.analyze(asked(STEPPING, task, classes = compiled.earlierJar))
 
             assertThat(told(together)).isEmpty()
             assertThat(together.reused).isFalse()
@@ -278,7 +291,7 @@ class SourceOriginTest {
     fun `rules see a sibling source function even when a class directory has a different compiled signature`() {
         val beside = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", NAMED))
         DetektTool().use { tool ->
-            val together = tool.analyze(asked(STEPPING, emptyList(), beside, classes = earlierClasses))
+            val together = tool.analyze(asked(STEPPING, emptyList(), beside, classes = compiled.earlierClasses))
 
             assertThat(told(together)).isEmpty()
             assertThat(together.outcome).isEqualTo(ToolOutcome.TOLD)
@@ -289,7 +302,7 @@ class SourceOriginTest {
     fun `rules see a multifile class function in source even when its compiled signature differs`() {
         val task = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", PART))
         DetektTool().use { tool ->
-            val together = tool.analyze(asked(STEPPING, task, classes = partClasses))
+            val together = tool.analyze(asked(STEPPING, task, classes = compiled.partClasses))
 
             assertThat(told(together)).isEmpty()
             assertThat(together.outcome).isEqualTo(ToolOutcome.TOLD)
@@ -300,9 +313,9 @@ class SourceOriginTest {
     fun `hides a compiled copy only for files analyzed with its source as requests alternate`() {
         val beside = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED))
         DetektTool().use { tool ->
-            val first = tool.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt"))
-            val without = tool.analyze(asked(OTHER, emptyList(), classes = earlierClasses, name = "Other.kt"))
-            val again = tool.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt"))
+            val first = tool.analyze(asked(OTHER, emptyList(), beside, classes = compiled.earlierClasses, name = "Other.kt"))
+            val without = tool.analyze(asked(OTHER, emptyList(), classes = compiled.earlierClasses, name = "Other.kt"))
+            val again = tool.analyze(asked(OTHER, emptyList(), beside, classes = compiled.earlierClasses, name = "Other.kt"))
 
             assertThat(told(first)).isEmpty()
             assertThat(told(without)).containsExactly("3 stepped { it + 1 } is declared in LIBRARY")
@@ -318,7 +331,7 @@ class SourceOriginTest {
         val unseeing = { _: List<Any>, classpath: List<String> -> Superseded(listOf(Any()), classpath) }
         val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, unseeing)
 
-        val reply = blind.use { it.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt")) }
+        val reply = blind.use { it.analyze(asked(OTHER, emptyList(), beside, classes = compiled.earlierClasses, name = "Other.kt")) }
 
         assertThat(reply.outcome).isEqualTo(ToolOutcome.UNSURE)
         assertThat(reply.note)
@@ -341,7 +354,7 @@ class SourceOriginTest {
 
         val reply =
             DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, showing).use {
-                it.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt"))
+                it.analyze(asked(OTHER, emptyList(), beside, classes = compiled.earlierClasses, name = "Other.kt"))
             }
 
         assertThat(reply.outcome).isEqualTo(ToolOutcome.UNSURE)
@@ -354,7 +367,7 @@ class SourceOriginTest {
     @Test
     fun `rules see the target file's function as source even if its compiled signature differs`() {
         DetektTool().use { tool ->
-            val reply = tool.analyze(asked(SELF_STEPPING, emptyList(), classes = earlierClasses, name = "Stepped.kt"))
+            val reply = tool.analyze(asked(SELF_STEPPING, emptyList(), classes = compiled.earlierClasses, name = "Stepped.kt"))
 
             assertThat(told(reply).filter { it.startsWith("5 ") }).isEmpty()
             assertThat(reply.errors).isEmpty()
@@ -366,9 +379,9 @@ class SourceOriginTest {
         val changed = listOf(DetektSource("lib/src/main/kotlin/lib/Titled.kt", TITLED))
         val same = listOf(DetektSource("lib/src/main/kotlin/lib/Titled.kt", TITLED_COMPILED))
         DetektTool().use { tool ->
-            val alone = tool.analyze(asked(TITLING, emptyList(), classes = titledClasses, name = "Titling.kt"))
-            val together = tool.analyze(asked(TITLING, emptyList(), changed, titledClasses, "Titling.kt"))
-            val agreeing = tool.analyze(asked(TITLING, emptyList(), same, titledClasses, "Titling.kt"))
+            val alone = tool.analyze(asked(TITLING, emptyList(), classes = compiled.titledClasses, name = "Titling.kt"))
+            val together = tool.analyze(asked(TITLING, emptyList(), changed, compiled.titledClasses, "Titling.kt"))
+            val agreeing = tool.analyze(asked(TITLING, emptyList(), same, compiled.titledClasses, "Titling.kt"))
 
             assertThat(alone.errors + alone.apart + together.errors + agreeing.errors + agreeing.apart).isEmpty()
             assertThat(together.apart.map { "${it.line}:${it.column} ${it.kind}" }).containsExactly("5:39 RETURN_TYPE_MISMATCH")
@@ -379,8 +392,8 @@ class SourceOriginTest {
     fun `separates errors caused by a changed source function when the compiled function still works`() {
         val changed = listOf(DetektSource("lib/src/main/kotlin/lib/Labelled.kt", LABELLED))
         DetektTool().use { tool ->
-            val together = tool.analyze(asked(LABELLING, emptyList(), changed, labelledClasses, "Labelling.kt"))
-            val again = tool.analyze(asked(LABELLING, emptyList(), changed, labelledClasses, "Labelling.kt"))
+            val together = tool.analyze(asked(LABELLING, emptyList(), changed, compiled.labelledClasses, "Labelling.kt"))
+            val again = tool.analyze(asked(LABELLING, emptyList(), changed, compiled.labelledClasses, "Labelling.kt"))
 
             assertThat(together.errors + again.errors).isEmpty()
             assertThat(together.apart.map { "${it.line}:${it.column} ${it.kind}" }).containsExactly("5:27 NO_VALUE_FOR_PARAMETER")
@@ -400,9 +413,9 @@ class SourceOriginTest {
         val replies =
             DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, counting).use { tool ->
                 listOf(
-                    tool.analyze(asked(IMPORTING, emptyList(), beside, severalClasses, "Importing.kt", "several")),
-                    tool.analyze(asked(QUALIFYING, emptyList(), emptyList(), severalClasses, "Qualifying.kt", "several")),
-                    tool.analyze(asked(IMPORTING, emptyList(), beside, severalClasses, "Importing.kt", "several")),
+                    tool.analyze(asked(IMPORTING, emptyList(), beside, compiled.severalClasses, "Importing.kt", "several")),
+                    tool.analyze(asked(QUALIFYING, emptyList(), emptyList(), compiled.severalClasses, "Qualifying.kt", "several")),
+                    tool.analyze(asked(IMPORTING, emptyList(), beside, compiled.severalClasses, "Importing.kt", "several")),
                 )
             }
 
@@ -418,8 +431,8 @@ class SourceOriginTest {
     fun `keeps the setup when no class directory contains a compiled copy of a task source`() {
         val added = listOf(DetektSource("src/main/kotlin/app/Added.kt", "package app\n\nfun added(): Int = 5\n"))
         DetektTool().use { tool ->
-            val before = tool.analyze(asked(STEPPING, emptyList(), classes = earlierClasses))
-            val after = tool.analyze(asked(STEPPING, added, classes = earlierClasses))
+            val before = tool.analyze(asked(STEPPING, emptyList(), classes = compiled.earlierClasses))
+            val after = tool.analyze(asked(STEPPING, added, classes = compiled.earlierClasses))
 
             assertThat(told(after)).isEqualTo(told(before))
             assertThat(after.reused).isTrue()
@@ -432,11 +445,24 @@ class SourceOriginTest {
         val unseeing = { _: List<Any>, classpath: List<String> -> Superseded(listOf(Any()), classpath) }
         val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, unseeing)
 
-        val unhidden = blind.use { it.analyze(asked(NESTING, task, classes = holderClasses, name = "Nesting.kt", environment = "blind")) }
-        val hidden = DetektTool().use { it.analyze(asked(NESTING, task, classes = holderClasses, name = "Nesting.kt")) }
+        val unhidden =
+            blind.use { it.analyze(asked(NESTING, task, classes = compiled.holderClasses, name = "Nesting.kt", environment = "blind")) }
+        val hidden = DetektTool().use { it.analyze(asked(NESTING, task, classes = compiled.holderClasses, name = "Nesting.kt")) }
 
         assertThat(told(unhidden)).containsExactly("error UNRESOLVED_REFERENCE Unresolved reference 'Inner'.")
         assertThat(told(hidden)).containsExactly("error UNRESOLVED_REFERENCE Unresolved reference 'Inner'.")
         assertThat(listOf(unhidden.outcome, hidden.outcome)).containsExactly(ToolOutcome.TOLD, ToolOutcome.TOLD)
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun compile() {
+            compiled = CompiledOrigins(shared)
+        }
     }
 }

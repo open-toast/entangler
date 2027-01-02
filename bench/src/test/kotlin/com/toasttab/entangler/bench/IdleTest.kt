@@ -21,16 +21,16 @@ import com.toasttab.entangler.client.text
 import com.toasttab.entangler.harness.HookPayload
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createDirectories
 
 class IdleTest {
     @TempDir
     lateinit var temporary: Path
 
     private fun fake(): FakeWorker =
-        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+        FakeWorker(temporary.toRealPath().resolve("bench").createDirectories())
 
     @Test
     fun `spaces GCs evenly across the gap and sends shell events at the configured interval`() {

@@ -21,9 +21,9 @@ import com.toasttab.entangler.log.LoggedEvent
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -45,7 +45,7 @@ class SessionsTest {
     lateinit var given: Path
 
     private fun temporary(): Path =
-        Files.createTempDirectory(given.toRealPath(), "evals")
+        given.toRealPath().resolve("evals").createDirectories()
 
     @Test
     fun `names runs by task, harness, sanitized model, arm and epoch second`() {

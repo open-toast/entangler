@@ -24,13 +24,17 @@ import org.gradle.api.artifacts.transform.TransformParameters
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.FileCollection
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Path
 
 private val TYPE = Attribute.of("artifactType", String::class.java)
 private const val CLASSES = "android-classes-jar"
 
-class LibrariesTest {
-    private val checkout = Checkout()
+class LibrariesTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary)
     private val project = checkout.project
     private val beside = checkout.child("beside").also { it.pluginManager.apply("java-library") }
     private val jar = File(checkout.root, "beside/build/libs/beside.jar")

@@ -19,8 +19,8 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 private val ARGUMENTS = listOf("probe/P.kt", "A.kt", "B.kt", "--rounds", "3", "--pause-ms", "0", "--skip", "1")
 
@@ -29,7 +29,7 @@ class BurstTest {
     lateinit var temporary: Path
 
     private fun fake(): FakeWorker =
-        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+        FakeWorker(temporary.toRealPath().resolve("bench").createDirectories())
 
     @Test
     fun `shows each analyzer's response times, maximum response time and internal timings`() {

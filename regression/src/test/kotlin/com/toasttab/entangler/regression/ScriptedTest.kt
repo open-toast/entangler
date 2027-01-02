@@ -25,7 +25,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -126,7 +125,7 @@ class ScriptedTest {
 
     @Test
     fun `rejects and stops a model that times out before answering`() {
-        val directory = Files.createTempDirectory("scripted")
+        val directory = temporary.resolve("scripted").createDirectories()
         val silent = directory.resolve("silent")
         silent.writeText("#!/bin/sh\nexec sleep 600\n")
         silent.toFile().setExecutable(true)

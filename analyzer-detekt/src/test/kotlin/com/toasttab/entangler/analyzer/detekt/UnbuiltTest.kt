@@ -18,7 +18,7 @@ package com.toasttab.entangler.analyzer.detekt
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -34,8 +34,10 @@ import java.util.UUID
 class ListTest
 """
 
-class UnbuiltTest {
-    private val root: Path = Files.createTempDirectory("unbuilt").toRealPath()
+class UnbuiltTest(
+    @TempDir temporary: Path
+) {
+    private val root: Path = temporary.resolve("unbuilt").createDirectories().toRealPath()
     private val tests = root.resolve("src/test/kotlin")
     private val main = root.resolve("src/main/kotlin")
     private val classes = root.resolve("build/classes")

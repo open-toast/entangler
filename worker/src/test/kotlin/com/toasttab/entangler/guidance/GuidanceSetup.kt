@@ -74,7 +74,6 @@ import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSurvey
 import org.junit.jupiter.api.AfterEach
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -449,13 +448,15 @@ internal class Ticks : Deadlines {
 
 private val unheld: (Path) -> Unit = {}
 
-internal abstract class GuidanceSetup {
+internal abstract class GuidanceSetup(
+    protected val temporary: Path
+) {
     protected val logic = Paused()
 
     @Volatile
     protected var git: (Path, List<String>) -> String? = ::gitOutput
     protected val synced =
-        SyncedRepository().also {
+        SyncedRepository(temporary).also {
             it.watching = logic
             it.asked = { root, arguments -> git(root, arguments) }
         }
@@ -506,7 +507,7 @@ internal abstract class GuidanceSetup {
 
     protected var time: Instant? = null
     protected val clock = InstantSource { time ?: Instant.now() }
-    protected val written = FileClock(Files.createTempDirectory("stamps").resolve("stamp"))
+    protected val written = FileClock(temporary.resolve("stamps").createDirectories().resolve("stamp"))
     protected val stamps = InstantSource { time ?: written.instant() }
 
     @Volatile
@@ -550,6 +551,7 @@ internal abstract class GuidanceSetup {
         )
     protected val ticks = Ticks()
     private var pointed = ""
+    private var links = 0
     protected val sessions = Sessions(Duration.ofHours(1), IDLE, steady, clock, Never, scheduler::released)
     protected val guidance =
         Guidance(
@@ -711,8 +713,11 @@ internal abstract class GuidanceSetup {
         )
     }
 
+    protected fun linked(): Worktree =
+        linkedTo(temporary.resolve("linked${links++}"), synced.main)
+
     protected fun visited(): Path {
-        val there = linkedTo(synced.main).root
+        val there = linked().root
         hook("PostToolUse", shell("git -C $there status"))
         looked()
         hook("PostToolUse", SEARCH)
@@ -720,7 +725,7 @@ internal abstract class GuidanceSetup {
     }
 
     protected fun worked(): Path {
-        val there = linkedTo(synced.main).root
+        val there = linked().root
         hook("PostToolUse", shell("cd $there && git status"))
         looked()
         hook("PostToolUse", SEARCH)

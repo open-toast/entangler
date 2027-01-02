@@ -20,9 +20,9 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 
 private fun daemons(directory: Path): String =
@@ -33,12 +33,12 @@ class StepsTest {
     @TempDir
     lateinit var given: Path
 
-    private fun temporary(): Path =
-        Files.createTempDirectory(given.toRealPath(), "evals")
+    private fun temporary(name: String = "evals"): Path =
+        given.toRealPath().resolve(name).createDirectories()
 
     @Test
     fun `runs tasks without entangler then with it on each repeat`() {
-        val steps = steps(project(temporary(), ", \"repeats\": 2"))
+        val steps = steps(project(temporary("repeated"), ", \"repeats\": 2"))
 
         assertThat(steps.take(5))
             .containsExactly(

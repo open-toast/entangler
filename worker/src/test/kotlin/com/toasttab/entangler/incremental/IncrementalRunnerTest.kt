@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.workspace.SyncRunner
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
@@ -38,8 +39,10 @@ private const val SEED = 7L
 private const val LOAD = 1.5
 private const val EVERY = 2
 
-class IncrementalRunnerTest {
-    private val places = Places()
+class IncrementalRunnerTest(
+    @TempDir temporary: Path
+) {
+    private val places = Places(temporary)
     private val build = places.build
     private val out = places.out
     private val output = places.base.resolve("printed")

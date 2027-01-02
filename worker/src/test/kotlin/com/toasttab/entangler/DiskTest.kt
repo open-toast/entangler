@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.sha256
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -28,8 +29,10 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
-class DiskTest {
-    private val directory = Files.createTempDirectory("disk")
+class DiskTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("disk").createDirectories()
     private val disk = Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now)
     private val later = Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic) { Instant.now() + Duration.ofMinutes(1) }
 

@@ -19,10 +19,14 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.NOTHING
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.writeText
 
-internal class GuidanceCommitTest : GuidanceSetup() {
+internal class GuidanceCommitTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     @Timeout(60)
     fun `warns before commit or push about pending files and how to wait without blocking the command`() {

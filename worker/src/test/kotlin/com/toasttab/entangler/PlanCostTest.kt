@@ -29,6 +29,8 @@ import com.toasttab.entangler.workspace.LISTED
 import com.toasttab.entangler.workspace.LOOKED
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Executor
 import kotlin.io.path.readText
@@ -81,16 +83,19 @@ private fun keptUp(build: WideBuild, analyzers: List<Analyzer>): List<Int> =
         listOf(span.counted(GIT_STARTED), build.looks.get() - looked)
     }
 
-private fun wide(refresher: Executor = Executor(Runnable::run)): WideBuild =
-    WideBuild(JARS, MODULES, FILES, classpaths = HOUR, refresher = refresher).also { build ->
+private fun wide(directory: Path, refresher: Executor = Executor(Runnable::run)): WideBuild =
+    WideBuild(directory, JARS, MODULES, FILES, classpaths = HOUR, refresher = refresher).also { build ->
         build.detektTools.reply = { told() }
         build.lintTools.reply = { told() }
     }
 
 class PlanCostTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `turn end scans source dirs once on a large classpath and skips reads and resolution if unchanged`() {
-        val build = wide()
+        val build = wide(temporary)
         (1..WRITTEN_SINCE).forEach { build.root.resolve("lib$it/src/main/kotlin/lib$it/Api1.kt").writeText("package lib$it\n\nclass Api1\n") }
 
         val first = ended(build, listOf(build.detekt))
@@ -104,7 +109,7 @@ class PlanCostTest {
 
     @Test
     fun `turn end lint skips reads, walks and classpath resolution on an unchanged large classpath`() {
-        val build = wide()
+        val build = wide(temporary)
 
         val first = ended(build, listOf(build.lint))
         val second = ended(build, listOf(build.lint))
@@ -117,7 +122,7 @@ class PlanCostTest {
 
     @Test
     fun `turn end lint shares one file read, directory scan and manifest and skips reads if unchanged`() {
-        val build = wide()
+        val build = wide(temporary)
         val naming = "\nfun naming(api: Api1) = file1(api)\n"
         val counted = listOf(SOURCES, LINT_LISTED, LINT_MANIFESTS)
 
@@ -132,7 +137,7 @@ class PlanCostTest {
 
     @Test
     fun `at turn end detekt lists each directory once when resolving references from one package`() {
-        val build = wide()
+        val build = wide(temporary)
 
         val first = ended(build, listOf(build.detekt), counted = listOf(DETEKT_LISTED))
         val second = ended(build, listOf(build.detekt), counted = listOf(DETEKT_LISTED))
@@ -143,7 +148,7 @@ class PlanCostTest {
 
     @Test
     fun `turn end checks partially watched build logic once and runs git once per query across files`() {
-        val build = wide()
+        val build = wide(temporary)
         build.detektBuild.differing = null
         build.wirings.of(build.synced.worktree)
 
@@ -163,7 +168,7 @@ class PlanCostTest {
     @Test
     fun `first turn end reuses classpaths and class directory scans from sync across both analyzers`() {
         val resolving = SPANS.open()
-        val build = wide { task -> resolving.during(task::run) }
+        val build = wide(temporary) { task -> resolving.during(task::run) }
         val analyzers = listOf(build.detekt, build.lint)
         val before = ended(build, analyzers)
         build.wirings.sync(build.synced.worktree)
@@ -178,9 +183,9 @@ class PlanCostTest {
     @Test
     fun `turn end reuses classpaths refreshed by a sync in another worktree sharing the stored model`() {
         val resolving = SPANS.open()
-        val build = wide { task -> resolving.during(task::run) }
+        val build = wide(temporary) { task -> resolving.during(task::run) }
         val analyzers = listOf(build.detekt, build.lint)
-        val linked = linkedTo(build.root)
+        val linked = linkedTo(temporary.resolve("linked"), build.root)
         val before = ended(build, analyzers, linked)
         build.wirings.sync(build.synced.worktree)
         val resolved = listOf(LOOKED, LISTED).map(resolving::counted)
@@ -196,7 +201,7 @@ class PlanCostTest {
     @Test
     fun `turn end reuses classpaths refreshed on the next worktree scan after restoring synced build logic`() {
         val resolving = SPANS.open()
-        val build = wide { task -> resolving.during(task::run) }
+        val build = wide(temporary) { task -> resolving.during(task::run) }
         val analyzers = listOf(build.detekt, build.lint)
         val worktree = build.synced.worktree
         val script = build.root.resolve("build.gradle")

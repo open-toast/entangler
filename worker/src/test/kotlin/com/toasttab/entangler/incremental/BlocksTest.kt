@@ -17,13 +17,18 @@ package com.toasttab.entangler.incremental
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 class BlocksTest {
+    @TempDir
+    lateinit var temporary: Path
+
     private val blocks = Blocks { 7 }
 
     @Test
@@ -95,7 +100,7 @@ class BlocksTest {
 
     @Test
     fun `persists the seed once and replaces it if unreadable`() {
-        val file = Files.createTempDirectory("seed").resolve("settings/route-seed")
+        val file = temporary.resolve("seed").createDirectories().resolve("settings/route-seed")
 
         val made = seed(file) { 41 }
         val kept = seed(file) { 42 }

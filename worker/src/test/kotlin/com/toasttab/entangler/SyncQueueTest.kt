@@ -155,8 +155,10 @@ private class Unretrying : Scheduler {
     }
 }
 
-private class Queued {
-    val synced = SyncedRepository()
+private class Queued(
+    directory: Path
+) {
+    val synced = SyncedRepository(directory)
     val gradle = Held()
     val log = CopyOnWriteArrayList<String>()
 
@@ -192,12 +194,13 @@ private class Queued {
 }
 
 private class Fragile(
+    directory: Path,
     private val quiet: Duration,
     later: Scheduler,
 ) {
-    constructor() : this(Duration.ZERO, Scheduler.disabledScheduler())
+    constructor(directory: Path) : this(directory, Duration.ZERO, Scheduler.disabledScheduler())
 
-    val synced = SyncedRepository()
+    val synced = SyncedRepository(directory)
     val gradle = Held()
     val log = CopyOnWriteArrayList<String>()
 
@@ -287,10 +290,13 @@ private class Fragile(
 }
 
 class SyncQueueTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     @Timeout(120)
     fun `queues the sync without exposing request logging failures to the caller`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.unwritable = { " asked for: " in it }
 
         val thrown = runCatching { fragile.need() }.exceptionOrNull()
@@ -307,7 +313,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `stops the sync and runs its replacement without exposing logging failures to the caller`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.need()
         fragile.gradle.awaitRun()
         fragile.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
@@ -328,7 +334,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `skips a repeat sync without exposing logging failures to the caller`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         val extra = "app/src/extra/kotlin/E.kt"
         fragile.synced.report(
             fragile.synced.main,
@@ -354,7 +360,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `reports failure, releases waiters and allows retry if the clock fails while handling a sync error`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gradle.thrown = LinkageError("no such class")
         fragile.timeless = { fragile.gradle.runs.get() > 0 && Thread.currentThread().name == "sync" }
 
@@ -381,7 +387,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `failed completion logging fails the sync, releases waiters and allows a retry`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.need()
         fragile.gradle.awaitRun()
         fragile.unwritable = { it.startsWith("sync of ") }
@@ -401,7 +407,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `a Gradle error fails the sync, releases waiters and allows a retry after backoff`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gradle.thrown = LinkageError("no such class")
 
         fragile.need()
@@ -428,7 +434,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `git failure before sync clears the pending request, releases waiters and allows a retry`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gitless = true
 
         fragile.need()
@@ -444,7 +450,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `clears pending sync, reports failure and frees waiters for retry if cleanup fails before sync`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gitless = true
         fragile.timeless = { Thread.currentThread().name == "sync" }
 
@@ -467,7 +473,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `runs the queued sync even if logging the stopped sync's completion fails`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.need()
         fragile.gradle.awaitRun()
         fragile.rewrite("// changed while the sync ran\n")
@@ -488,7 +494,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `runs the replacement sync even if logging its request fails after the previous sync stops`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.need()
         fragile.gradle.awaitRun()
         fragile.rewrite("// changed while the sync ran\n")
@@ -510,7 +516,7 @@ class SyncQueueTest {
     @Timeout(120)
     fun `git failure during the quiet period cancels the wait, releases waiters and allows a new sync`() {
         val later = Deferred()
-        val fragile = Fragile(QUIET, later)
+        val fragile = Fragile(temporary, QUIET, later)
         fragile.unquiet()
         fragile.need()
         val begun = fragile.gradle.runs.get()
@@ -530,7 +536,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `git failure on an early start for a waiter releases waiters and allows a new sync`() {
-        val fragile = Fragile(QUIET, Deferred())
+        val fragile = Fragile(temporary, QUIET, Deferred())
         fragile.unquiet()
         fragile.need()
         val begun = fragile.gradle.runs.get()
@@ -551,7 +557,7 @@ class SyncQueueTest {
     @Timeout(120)
     fun `a quiet period scheduling failure releases waiters and allows retries without throwing to the caller`() {
         val later = Refusing()
-        val fragile = Fragile(QUIET, later)
+        val fragile = Fragile(temporary, QUIET, later)
         fragile.unquiet()
 
         val thrown = runCatching { fragile.need() }.exceptionOrNull()
@@ -572,7 +578,7 @@ class SyncQueueTest {
     @Timeout(120)
     fun `logs failed cleanup after a quiet period abort, cancels the wait, releases waiters and allows retries`() {
         val later = Deferred()
-        val fragile = Fragile(QUIET, later)
+        val fragile = Fragile(temporary, QUIET, later)
         fragile.unquiet()
         fragile.need()
         fragile.timeless = { Thread.currentThread().name == "sync" }
@@ -596,7 +602,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `runs offline after an online sync if a repeated file request no longer needs a sync`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gradle.fetches = true
         fragile.need()
         fragile.gradle.awaitRun()
@@ -621,7 +627,7 @@ class SyncQueueTest {
     @Timeout(120)
     fun `failure to log a skipped queued sync fails it, releases waiters and allows a new sync`() {
         val later = Deferred()
-        val fragile = Fragile(QUIET, later)
+        val fragile = Fragile(temporary, QUIET, later)
         val script = fragile.synced.main.resolve("app/build.gradle")
         val before = script.readText()
         fragile.need()
@@ -653,7 +659,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `runs the offline follow-up even if logging it fails and releases waiters when it ends`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gradle.fetches = true
         fragile.unwritable = { FOLLOWED in it }
         fragile.need()
@@ -678,7 +684,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `an offline Gradle error fails the sync, releases waiters and lets the next request retry`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gradle.fetches = true
         fragile.heard = { line ->
             if (FOLLOWED in line) {
@@ -712,8 +718,8 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `git failure before an offline sync releases waiters and lets the queued sync run`() {
-        val fragile = Fragile()
-        val other = linkedTo(fragile.synced.main)
+        val fragile = Fragile(temporary)
+        val other = linkedTo(temporary.resolve("other"), fragile.synced.main)
         fragile.synced.report(other.root, "9.5.1")
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
         fragile.gradle.fetches = true
@@ -749,7 +755,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `logs a command sync with its own trigger after an aborted sync`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.need()
         fragile.gradle.awaitRun()
         fragile.unwritable = { it.startsWith("sync of ") }
@@ -771,10 +777,10 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `a failed start leaves the same build's queued sync ahead of later requests`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         val main = fragile.synced.worktree
-        val other = linkedTo(fragile.synced.main)
-        val third = linkedTo(fragile.synced.main)
+        val other = linkedTo(temporary.resolve("other"), fragile.synced.main)
+        val third = linkedTo(temporary.resolve("third"), fragile.synced.main)
         fragile.synced.report(other.root, "9.5.1")
         fragile.synced.report(third.root, "9.5.1")
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
@@ -813,7 +819,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `a failed log write still saves the model and the next entry reports the missing one`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val gradle = Held()
         val unwritable = AtomicBoolean(true)
         val journal =
@@ -853,7 +859,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `logs the failure, exception and original trigger when a sync aborts`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         val reason = fragile.wirings.outdated(fragile.synced.worktree, SOURCE).single().second
         fragile.gradle.thrown = LinkageError("no such class")
 
@@ -874,7 +880,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `logs the failure and trigger when a sync fails before it starts`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         val reason = fragile.wirings.outdated(fragile.synced.worktree, SOURCE).single().second
         fragile.gitless = true
 
@@ -892,7 +898,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `keeps just the original log entry if scheduling a sync retry fails`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings(GradleProcess, { START }, Unretrying()) {}
         synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
 
@@ -908,7 +914,7 @@ class SyncQueueTest {
     @Timeout(120)
     fun `logs command and file triggers separately when a command sync arrives while a file sync waits`() {
         val later = Deferred()
-        val fragile = Fragile(QUIET, later)
+        val fragile = Fragile(temporary, QUIET, later)
         fragile.unquiet()
         val reason = fragile.wirings.outdated(fragile.synced.worktree, SOURCE).single().second
         fragile.need()
@@ -929,7 +935,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `failure to report the route fails the sync, releases waiters and allows a new sync`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         fragile.gradle.untold = IllegalStateException("no route is known")
         fragile.need()
         fragile.gradle.awaitRun()
@@ -950,7 +956,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `keeps scan and logging failures from reaching the watcher and scans again on the next change`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         val watching = FakeWatching()
         val blind = AtomicBoolean()
         fragile.synced.watching = watching
@@ -985,7 +991,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `scans the next change even if an error interrupted the last scan`() {
-        val fragile = Fragile()
+        val fragile = Fragile(temporary)
         val watching = FakeWatching()
         val broken = AtomicBoolean()
         fragile.synced.watching = watching
@@ -1016,7 +1022,7 @@ class SyncQueueTest {
 
     @Test
     fun `sync runs Gradle quietly without the build cache or a build scan`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         queued.need()
         queued.gradle.awaitRun()
         queued.finishAll()
@@ -1026,8 +1032,8 @@ class SyncQueueTest {
 
     @Test
     fun `a sync keeps the same identity from the queue through execution`() {
-        val queued = Queued()
-        val other = linkedTo(queued.synced.main)
+        val queued = Queued(temporary)
+        val other = linkedTo(temporary.resolve("other"), queued.synced.main)
         queued.synced.report(other.root, "9.5.1")
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
         queued.wirings.need(other, SOURCE)
@@ -1047,10 +1053,10 @@ class SyncQueueTest {
 
     @Test
     fun `logs which sync a queued sync waits for and reports it on request until the queued sync starts`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val main = queued.synced.worktree
-        val other = linkedTo(queued.synced.main)
-        val third = linkedTo(queued.synced.main)
+        val other = linkedTo(temporary.resolve("other"), queued.synced.main)
+        val third = linkedTo(temporary.resolve("third"), queued.synced.main)
         queued.synced.report(other.root, "9.5.1")
         queued.synced.report(third.root, "9.5.1")
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
@@ -1086,10 +1092,10 @@ class SyncQueueTest {
 
     @Test
     fun `counts a queued sync command ahead of a later sync request`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val main = queued.synced.worktree
-        val other = linkedTo(queued.synced.main)
-        val third = linkedTo(queued.synced.main)
+        val other = linkedTo(temporary.resolve("other"), queued.synced.main)
+        val third = linkedTo(temporary.resolve("third"), queued.synced.main)
         queued.synced.report(other.root, "9.5.1")
         queued.synced.report(third.root, "9.5.1")
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
@@ -1122,7 +1128,7 @@ class SyncQueueTest {
 
     @Test
     fun `never repeats a successful sync for an unresolved reason until sync inputs change`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val extra = "app/src/extra/kotlin/E.kt"
         queued.synced.report(
             queued.synced.main,
@@ -1170,7 +1176,7 @@ class SyncQueueTest {
 
     @Test
     fun `after restart an unresolved reason from a successful sync triggers no retry until sync inputs change`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val extra = "app/src/extra/kotlin/E.kt"
         queued.synced.report(
             queued.synced.main,
@@ -1214,7 +1220,7 @@ class SyncQueueTest {
 
     @Test
     fun `deleting the stored model also clears unresolved sync reasons`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val extra = "app/src/extra/kotlin/E.kt"
         queued.synced.report(
             queued.synced.main,
@@ -1242,7 +1248,7 @@ class SyncQueueTest {
 
     @Test
     fun `a new worker retries the sync if it cannot read the saved unresolved reason`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val extra = "app/src/extra/kotlin/E.kt"
         queued.synced.report(
             queued.synced.main,
@@ -1270,7 +1276,7 @@ class SyncQueueTest {
 
     @Test
     fun `retries a previous worker's sync trigger after another sync replaces the model`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val extra = "app/src/extra/kotlin/E.kt"
         val report = { sets: String ->
             queued.synced.report(
@@ -1309,7 +1315,7 @@ class SyncQueueTest {
 
     @Test
     fun `syncs immediately for a new reason even if the last successful sync had the same inputs`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         queued.synced.report(
             queued.synced.main,
             """{"path": ":", "dir": "", "script": "build.gradle"}""",
@@ -1340,8 +1346,8 @@ class SyncQueueTest {
 
     @Test
     fun `ignores duplicate requests while a sync is queued`() {
-        val queued = Queued()
-        val other = linkedTo(queued.synced.main)
+        val queued = Queued(temporary)
+        val other = linkedTo(temporary.resolve("other"), queued.synced.main)
         queued.synced.main.resolve("app/build.gradle").writeText("// app, as the other checkout does not have it\n")
         queued.synced.report(other.root, "9.5.1")
         queued.wirings.need(other, SOURCE)
@@ -1360,8 +1366,8 @@ class SyncQueueTest {
 
     @Test
     fun `a queued sync reads current file contents when it starts`() {
-        val queued = Queued()
-        val other = linkedTo(queued.synced.main)
+        val queued = Queued(temporary)
+        val other = linkedTo(temporary.resolve("other"), queued.synced.main)
         queued.synced.report(other.root, "9.5.1")
         queued.wirings.need(other, SOURCE)
         queued.gradle.awaitRun()
@@ -1381,7 +1387,7 @@ class SyncQueueTest {
 
     @Test
     fun `requests covered by a running sync start no extra sync`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         queued.need()
         queued.gradle.awaitRun()
 
@@ -1396,7 +1402,7 @@ class SyncQueueTest {
 
     @Test
     fun `a build script edit cancels sync, saves nothing and triggers one retry despite repeated requests`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         queued.need()
         queued.gradle.awaitRun()
 
@@ -1422,7 +1428,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `keeps the build marked as syncing between a stopped sync and its replacement without blocking on git`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val gradle = Held()
         val armed = AtomicInteger(-1)
         val reached = CountDownLatch(1)
@@ -1463,7 +1469,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `a script edit in any module stops sync and retries the original file without a new request`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val gradle = Held()
         val log = CopyOnWriteArrayList<String>()
         synced.main.resolve("lib").createDirectories()
@@ -1495,7 +1501,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `changing only script permissions stops sync and logs the change in ctime`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val gradle = Held()
         val log = CopyOnWriteArrayList<String>()
         val script = synced.main.resolve("app/build.gradle")
@@ -1523,7 +1529,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `stops sync without a new request when an input unverified at startup changes`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val gradle = Held()
         val catalog = synced.main.resolve("gradle/libs.versions.toml")
         Files.setLastModifiedTime(catalog, Files.getLastModifiedTime(catalog))
@@ -1545,8 +1551,8 @@ class SyncQueueTest {
 
     @Test
     fun `editing a version catalog or build logic file cancels the running sync`() {
-        for (written in listOf("gradle/libs.versions.toml", "build.gradle")) {
-            val queued = Queued()
+        for ((index, written) in listOf("gradle/libs.versions.toml", "build.gradle").withIndex()) {
+            val queued = Queued(temporary.resolve("$index"))
             queued.need()
             queued.gradle.awaitRun()
 
@@ -1566,7 +1572,7 @@ class SyncQueueTest {
     @Test
     @Timeout(120)
     fun `requesting a file again stops the sync if a replacement catalog predates the sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val gradle = Held()
         val log = CopyOnWriteArrayList<String>()
         val catalog = synced.main.resolve("gradle/libs.versions.toml")
@@ -1590,7 +1596,7 @@ class SyncQueueTest {
 
     @Test
     fun `cancelling the replacement sync starts one more sync`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         val script = queued.synced.main.resolve("app/build.gradle")
         queued.need()
         queued.gradle.awaitRun()
@@ -1610,7 +1616,7 @@ class SyncQueueTest {
 
     @Test
     fun `build requests wait through the replacement sync after cancellation`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         queued.need()
         queued.gradle.awaitRun()
         queued.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
@@ -1633,7 +1639,7 @@ class SyncQueueTest {
 
     @Test
     fun `measures sync time from the start using the clock`() {
-        val queued = Queued()
+        val queued = Queued(temporary)
         queued.need()
         queued.gradle.awaitRun()
 
@@ -1644,13 +1650,13 @@ class SyncQueueTest {
     }
 
     @Test
-    fun `stopping Gradle also stops its child processes`(@TempDir directory: Path) {
-        val child = directory.resolve("child")
+    fun `stopping Gradle also stops its child processes`() {
+        val child = temporary.resolve("child")
         val stop = CompletableFuture<Unit>()
         val command = listOf("sh", "-c", "sleep 600 & echo $! > child.part; mv child.part child; wait")
         val exit =
             CompletableFuture.supplyAsync {
-                GradleProcess.run(command, directory, directory.resolve("printed"), Duration.ofMinutes(10), stop)
+                GradleProcess.run(command, temporary, temporary.resolve("printed"), Duration.ofMinutes(10), stop)
             }
         await { child.exists() }
         val started = ProcessHandle.of(child.readText().trim().toLong()).get()

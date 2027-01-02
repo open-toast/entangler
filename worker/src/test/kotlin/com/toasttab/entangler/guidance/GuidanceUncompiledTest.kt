@@ -17,6 +17,8 @@ package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
@@ -28,7 +30,9 @@ private const val READ_UNRESOLVED =
 private fun escaped(text: String): String =
     text.replace("\n", "\\n")
 
-internal class GuidanceUncompiledTest : GuidanceSetup() {
+internal class GuidanceUncompiledTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     private fun change(content: String): String {
         typed.on = true
         sync()

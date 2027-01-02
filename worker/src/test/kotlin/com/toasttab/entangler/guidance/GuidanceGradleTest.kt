@@ -23,12 +23,16 @@ import com.toasttab.entangler.corrupt
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-internal class GuidanceGradleTest : GuidanceSetup() {
+internal class GuidanceGradleTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `reports new branch findings for Gradle tasks covered by the analyzers`() {
         sync()

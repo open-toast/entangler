@@ -20,6 +20,7 @@ import com.toasttab.entangler.harness.await
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.UnixDomainSocketAddress
@@ -52,14 +53,26 @@ private val SESSION_IDLE = Duration.ofMinutes(30)
  * each worker its own port because it keeps listening until the test JVM exits.
  */
 @Timeout(120)
-class WorkerTest {
-    private val installation = Files.createTempDirectory(Path.of("/tmp"), "worker").toRealPath()
+class WorkerTest(
+    @param:TempDir(factory = ShortTempDir::class)
+    private val temporary: Path
+) {
+    private val installation = temporary.resolve("worker").createDirectories().toRealPath()
     private val deadlines = FakeDeadlines()
     private val status = CompletableFuture<Int>()
 
+    init {
+        // Cache an update check before the worker starts. Its background thread skips the write if the cached result is less than an hour old, so it can't write after the test ends.
+        Updates(BuildConfig.COMMIT, installation.resolve("cache/update.json"), installation, InstantSource.system()) { null }.refresh()
+    }
+
     @AfterEach
-    fun remove() {
-        installation.toFile().deleteRecursively()
+    fun stop() {
+        if (deadlines.size > 0 && !status.isDone) {
+            ask("CMD stop\n")
+            deadlines.pass(Duration.ofMillis(100))
+            status.join()
+        }
     }
 
     private fun home(port: Int): Home =
@@ -77,7 +90,7 @@ class WorkerTest {
     private fun serve(port: Int) {
         val home = home(port)
         val log = WorkerLog(home.logs.resolve("worker.log"), InstantSource.system())
-        val worker = Worker(home, emptyMap(), log, deadlines, deadlines::now)
+        val worker = Worker(home, emptyMap(), log, deadlines, deadlines::now) {}
         status.completeAsync(worker::serve) { Thread.ofVirtual().name("worker").start(it) }
         await { status.isDone || deadlines.size > 0 }
     }
@@ -134,7 +147,7 @@ class WorkerTest {
 
     @Test
     fun `worker exits with code 1 and identifies the run that exceeded five minutes`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary.resolve("synced"))
         val buf = synced.base.resolve("buf")
         buf.writeText("#!/bin/sh\ncat > /dev/null\ntouch \"$0.started\"\nwhile [ ! -e \"$0.released\" ]; do sleep 0.1; done\n")
         buf.toFile().setExecutable(true)

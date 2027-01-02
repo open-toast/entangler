@@ -20,19 +20,22 @@ import com.toasttab.entangler.FAILING_GRADLE
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.harness.NOTHING
-import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
 import org.junit.jupiter.api.assertTimeoutPreemptively
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-internal class GuidanceSubagentTest : GuidanceSetup() {
+internal class GuidanceSubagentTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `no other agent sees analysis gaps from a subagent's second Stop`() {
         sync()
@@ -87,7 +90,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     @Test
     fun `edits in one checkout skip replanning in the session's other checkouts`() {
         sync()
-        val there = linkedTo(synced.main).root.resolve(SOURCE)
+        val there = linked().root.resolve(SOURCE)
         there.writeText(AFTER)
         hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"$there","old_string":"a","new_string":"b"}""" + BY_A)
         settle()
@@ -565,7 +568,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     fun `a subagent owns files its shell command edits in another checkout of the same session`() {
         sync()
         hook("SessionStart")
-        val there = linkedTo(synced.main).root
+        val there = linked().root
         hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
         hook("PreToolUse", shell("cd $there && python3 rewrite.py") + BY_A)
         there.resolve(OTHER).writeText(MARKED)
@@ -583,7 +586,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     fun `the main agent owns edits in its exclusive checkout while a subagent runs a command elsewhere`() {
         sync()
         hook("SessionStart")
-        val there = linkedTo(synced.main).root
+        val there = linked().root
         hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
         hook("PreToolUse", SHELL + BY_A)
         there.resolve(OTHER).writeText(MARKED)

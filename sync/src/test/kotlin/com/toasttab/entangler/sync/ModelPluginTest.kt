@@ -21,14 +21,18 @@ import org.gradle.api.internal.project.ProjectInternal
 import org.gradle.tooling.provider.model.ToolingModelBuilderRegistry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import java.time.InstantSource
+import kotlin.io.path.createDirectories
 
-class ModelPluginTest {
-    private val checkout = Checkout()
-    private val out = Files.createTempDirectory("reported").toRealPath().toFile()
+class ModelPluginTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary.resolve("checkout").createDirectories())
+    private val out = temporary.resolve("reported").createDirectories().toRealPath().toFile()
 
     init {
         System.setProperty("entangler.root", checkout.root.path)

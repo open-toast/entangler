@@ -22,12 +22,11 @@ import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.telling
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
-
-private val directory = Files.createTempDirectory("parsed-files")
-private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
+import kotlin.io.path.createDirectories
 
 private const val KEPT_SETUPS = 2
 private const val ONE = "src/main/kotlin/app/One.kt"
@@ -44,7 +43,11 @@ private fun own(vararg files: Pair<String, String>): List<DetektSource> =
 private fun kinds(reply: ToolReply): List<String> =
     reply.errors.map { it.kind }
 
-class ParsedFilesTest {
+class ParsedFilesTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("parsed-files").createDirectories()
+    private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
     private val parsed = mutableListOf<String>()
     private val tool =
         DetektTool(

@@ -19,9 +19,13 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.sync.Checkout
 import com.toasttab.entangler.sync.at
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
-class SampleReaderTest {
-    private val checkout = Checkout()
+class SampleReaderTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary)
 
     @Test
     fun `marks projects with sampleCheck as checked and assigns the task only to the sample analyzer`() {

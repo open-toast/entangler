@@ -18,6 +18,7 @@ package com.toasttab.entangler.incremental
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.SyncRoute
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -27,8 +28,10 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-class RouteTest {
-    private val places = Places()
+class RouteTest(
+    @TempDir temporary: Path
+) {
+    private val places = Places(temporary)
     private val build = places.build
 
     @Test

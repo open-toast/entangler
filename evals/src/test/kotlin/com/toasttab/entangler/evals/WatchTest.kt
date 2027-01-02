@@ -20,8 +20,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 private fun listing(directory: Path): String =
     "PID PPID ELAPSED %CPU COMMAND\n" +
@@ -51,7 +51,7 @@ class WatchTest {
     lateinit var given: Path
 
     private fun temporary(): Path =
-        Files.createTempDirectory(given.toRealPath(), "evals")
+        given.toRealPath().resolve("evals").createDirectories()
 
     @Test
     fun `lists each child followed by its descendants`() {

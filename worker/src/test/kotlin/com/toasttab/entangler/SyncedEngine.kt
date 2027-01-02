@@ -78,6 +78,7 @@ internal fun hostOver(
             {},
             git,
         )
+    settleAfterEach(wirings, runner)
     made(wirings)
     wirings.sync(worktree)
     val models = ModuleModels(SPANS, classpaths, refresher, ::monotonic, InstantSource { clock() }, wirings::preferred, wirings::of)
@@ -97,19 +98,20 @@ internal fun hostOver(
     )
 }
 
-internal fun hostOf(worktree: Worktree): AnalyzerHost {
-    val home = homeAt(Files.createTempDirectory("home").toRealPath().resolve("tool"))
+internal fun hostOf(directory: Path, worktree: Worktree): AnalyzerHost {
+    val home = homeAt(directory.createDirectories().toRealPath().resolve("tool"))
     listOf(home.logs, home.scratch).forEach { it.createDirectories() }
     return hostOver(home, worktree)
 }
 
 internal class SyncedEngine(
+    directory: Path,
     rootProject: String,
     app: String,
     states: Map<String, String> = emptyMap(),
     runner: SyncRunner = GradleProcess,
 ) {
-    val synced = SyncedRepository()
+    val synced = SyncedRepository(directory)
     val host: AnalyzerHost
 
     lateinit var wirings: Wirings
@@ -129,17 +131,23 @@ internal class SyncedEngine(
 internal class SyncedOnce : SyncRunner {
     private val synced = AtomicBoolean()
 
+    @Volatile
+    var held = false
+        private set
+
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         if (synced.compareAndSet(false, true)) {
             return GradleProcess.run(command, directory, output, limit, stop)
         }
+        held = true
         stop.join()
+        held = false
         return TIMED_OUT
     }
 }
 
-internal fun unlisted(files: List<String>, made: (Host) -> Analyzer): List<String> {
-    val synced = SyncedRepository()
+internal fun unlisted(directory: Path, files: List<String>, made: (Host) -> Analyzer): List<String> {
+    val synced = SyncedRepository(directory)
     val analyzer = made(hostOver(synced.home, synced.worktree, git = { _, _ -> null }))
     return files.map { file ->
         val plan = analyzer.plan(Target(synced.worktree, file, ""))

@@ -20,15 +20,15 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 class ProjectFileTest {
     @TempDir
     lateinit var given: Path
 
-    private fun temporary(): Path =
-        Files.createTempDirectory(given.toRealPath(), "evals")
+    private fun temporary(name: String = "evals"): Path =
+        given.toRealPath().resolve(name).createDirectories()
 
     @Test
     fun `defaults to the project file's directory unless overridden`() {
@@ -42,7 +42,7 @@ class ProjectFileTest {
         assertThat(project.runs).isEqualTo(directory.resolve("var/runs"))
         assertThat(project.closing).isEqualTo("\n\nClose.")
         assertThat(project.tasks.map { it.id }).containsExactly("a", "b").inOrder()
-        assertThat(project(temporary(), ", \"var\": \"~/out\"").variable.toString()).endsWith("/out")
+        assertThat(project(temporary("overridden"), ", \"var\": \"~/out\"").variable.toString()).endsWith("/out")
     }
 
     @Test
@@ -152,7 +152,7 @@ class ProjectFileTest {
     @Test
     fun `uses the project's goal and cap with the stream's executable`() {
         val usual = project(temporary(), "")
-        val changed = project(temporary(), ", \"goal\": false, \"session_cap\": 7.5")
+        val changed = project(temporary("changed"), ", \"goal\": false, \"session_cap\": 7.5")
 
         assertThat(usual.harness(usual.stream("one"))).isEqualTo(Harness("claude", null, true, "40"))
         assertThat(usual.harness(usual.stream("two"))).isEqualTo(Harness("codex", "/opt/codex", true, "40"))

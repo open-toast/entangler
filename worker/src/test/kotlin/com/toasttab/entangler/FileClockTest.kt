@@ -17,11 +17,16 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
-class FileClockTest {
-    private val directory = Files.createTempDirectory("clock")
+class FileClockTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("clock").createDirectories()
     private val clock = FileClock(directory.resolve("stamp"))
 
     @Test

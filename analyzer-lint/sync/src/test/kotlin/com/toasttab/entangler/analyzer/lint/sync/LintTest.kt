@@ -26,8 +26,10 @@ import com.toasttab.entangler.sync.POM
 import com.toasttab.entangler.sync.androidLint
 import com.toasttab.entangler.sync.at
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 
 private val FOLLOWED =
     mapOf(
@@ -41,8 +43,10 @@ private val FOLLOWED =
         "lint" to listOf("Release")
     )
 
-class LintTest {
-    private val checkout = Checkout()
+class LintTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val checkout = Checkout(temporary.resolve("checkout").createDirectories())
     private val project = checkout.project
 
     @Test
@@ -105,7 +109,7 @@ class LintTest {
     @Test
     fun `uses the lint jars from the first task that runs lint`() {
         androidLint(project)
-        val fetched = Files.createTempDirectory("fetched").toRealPath().resolve("lint-gradle-32.5.1.jar").toFile()
+        val fetched = temporary.resolve("fetched").createDirectories().toRealPath().resolve("lint-gradle-32.5.1.jar").toFile()
         project.tasks.named("lintAnalyzeDebug", AndroidLintAnalysisTask::class.java) { it.lintTool.classpath.from(fetched) }
         project.tasks.named("lintRelease", AndroidLintTask::class.java) { it.lintTool.classpath.from(project.file("other.jar")) }
 
@@ -117,7 +121,7 @@ class LintTest {
         project.tasks.register("generateDebugLintModel", LintModelWriterTask::class.java) {
             it.outputDirectory.set(project.layout.buildDirectory.dir("lint/Debug"))
         }
-        val fetched = Files.createTempDirectory("fetched").toRealPath().resolve("lint-gradle-32.5.1.jar").toFile()
+        val fetched = temporary.resolve("fetched").createDirectories().toRealPath().resolve("lint-gradle-32.5.1.jar").toFile()
         project.configurations.create("androidLintTool")
         project.dependencies.add("androidLintTool", project.files(fetched))
 

@@ -28,6 +28,7 @@ import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -86,9 +87,10 @@ private val SETTLED = Duration.ofMinutes(1)
 private val QUIET = Duration.ofSeconds(2)
 
 private class Following(
+    directory: Path,
     fetched: Boolean
 ) {
-    val synced = SyncedRepository()
+    val synced = SyncedRepository(directory)
     val offline = CopyOnWriteArrayList<Boolean>()
     val logged = CopyOnWriteArrayList<String>()
     val wirings: Wirings =
@@ -111,8 +113,10 @@ private class Following(
         )
 }
 
-private class Quieted {
-    val synced = SyncedRepository()
+private class Quieted(
+    directory: Path
+) {
+    val synced = SyncedRepository(directory)
     val script: Path = synced.main.resolve("app/build.gradle")
     val later = Later()
     val logged = CopyOnWriteArrayList<String>()
@@ -153,9 +157,12 @@ private const val BUF_ROOT =
   "exe": "/cache/modules-2/files-2.1/build.buf/buf/1.71.0/0a1b/buf-1.71.0-osx-aarch_64.exe"}}}"""
 
 class WiringsTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `clears sync output from the previous worker`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val left = synced.home.scratch.resolve("sync/0a1b/%app.json")
         left.parent.createDirectories()
         left.writeText("{}")
@@ -167,7 +174,7 @@ class WiringsTest {
 
     @Test
     fun `sync saves project reports for the worktree to use`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
 
         val result = wirings.sync(synced.worktree)
@@ -180,7 +187,7 @@ class WiringsTest {
 
     @Test
     fun `records which checkout reads the stored models and refreshes the record after a day`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         val marker = synced.models().single().parent.parent.resolve(CHECKOUT)
         var now = Instant.parse("2026-12-27T12:00:00Z")
@@ -203,7 +210,7 @@ class WiringsTest {
 
     @Test
     fun `retries a failed checkout registration the next time it reads the cached models`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         val marker = synced.models().single().parent.parent.resolve(CHECKOUT)
         val wirings = synced.wirings(GradleProcess, { Instant.parse("2026-12-27T12:00:00Z") }) {}
@@ -221,7 +228,7 @@ class WiringsTest {
 
     @Test
     fun `retries sync online when Gradle cannot run offline`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val offline = CopyOnWriteArrayList<Boolean>()
         val wirings =
             synced.wirings(
@@ -246,7 +253,7 @@ class WiringsTest {
 
     @Test
     fun `an offline sync reads classpaths left unread by the online sync`() {
-        val following = Following(fetched = true)
+        val following = Following(temporary, fetched = true)
 
         following.wirings.sync(following.synced.worktree)
         await { following.offline.size == 3 && following.wirings.underWay() == 0 }
@@ -264,7 +271,7 @@ class WiringsTest {
 
     @Test
     fun `a failed offline follow-up preserves the online sync result without retrying`() {
-        val following = Following(fetched = false)
+        val following = Following(temporary, fetched = false)
 
         following.wirings.sync(following.synced.worktree)
         await { following.offline.size == 3 && following.wirings.underWay() == 0 }
@@ -280,7 +287,7 @@ class WiringsTest {
 
     @Test
     fun `reports the Gradle output location without retrying sync for failures unrelated to offline mode`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val runs = CopyOnWriteArrayList<List<String>>()
         val wirings =
             synced.wirings(
@@ -306,7 +313,7 @@ class WiringsTest {
 
     @Test
     fun `reports Gradle startup failures and saves no sync results`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val log = CopyOnWriteArrayList<String>()
         val wirings = synced.wirings({ _, _, _, _, _ -> throw IOException("cannot run gradlew") }, Instant::now, log::add)
 
@@ -320,7 +327,7 @@ class WiringsTest {
 
     @Test
     fun `stops Gradle and reports a timeout if the time limit expires or sync is cancelled`() {
-        val directory = Files.createTempDirectory("gradle-process")
+        val directory = temporary.resolve("gradle-process").createDirectories()
         val waits = listOf("/bin/sh", "-c", "read forever < /dev/zero")
         val stopped = CompletableFuture.completedFuture(Unit)
 
@@ -343,7 +350,7 @@ class WiringsTest {
 
     @Test
     fun `nothing counts as synced until the first sync finishes`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         Files.delete(synced.main.resolve("gradlew"))
 
         assertThat(synced.agp(synced.wirings())).isNull()
@@ -352,7 +359,7 @@ class WiringsTest {
 
     @Test
     fun `a checkout with identical build logic reuses the model without syncing`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         val linked = synced.base.resolve("linked")
         synced.git("worktree", "add", "--quiet", "--detach", linked.toString())
@@ -363,7 +370,7 @@ class WiringsTest {
 
     @Test
     fun `uses the last model after build logic changes until a relevant file triggers a sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         synced.main.resolve("build.gradle").writeText("// root, changed\n")
         synced.report(synced.main, "9.6.0")
@@ -384,7 +391,7 @@ class WiringsTest {
 
     @Test
     fun `a worker that has seen the worktree detects build logic edits immediately and starts a sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         wirings.sync(synced.worktree)
         assertThat(wirings.of(synced.worktree).unsynced).isEmpty()
@@ -400,7 +407,7 @@ class WiringsTest {
 
     @Test
     fun `checks partly watched build logic once per span and again for each requested build logic file`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val looks = AtomicInteger()
         synced.asked = { root, arguments ->
             if (arguments.take(2) == BUILDS_ASKED) {
@@ -426,7 +433,7 @@ class WiringsTest {
 
     @Test
     fun `the first file checks the worktree just once if a check is due, inside or outside a batch`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val looks = AtomicInteger()
         synced.asked = { root, arguments ->
             if (arguments.take(2) == BUILDS_ASKED) {
@@ -449,7 +456,7 @@ class WiringsTest {
 
     @Test
     fun `a worktree check reads changed build logic and starts a sync when that file is first after sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         wirings.sync(synced.worktree)
         synced.main.resolve("gradle.properties").writeText("changed=true\n")
@@ -464,7 +471,7 @@ class WiringsTest {
 
     @Test
     fun `after a worktree check, the batch and the sync it triggers each query git once for mismatched build logic`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val asking = CopyOnWriteArrayList<Thread>()
         synced.asked = { root, arguments ->
             if ("--others" in arguments) {
@@ -502,7 +509,7 @@ class WiringsTest {
 
     @Test
     fun `reads build logic changed after the span's worktree check and triggers sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         wirings.sync(synced.worktree)
 
@@ -522,7 +529,7 @@ class WiringsTest {
 
     @Test
     fun `outside a span each file request rechecks partly watched build logic`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val looks = AtomicInteger()
         synced.asked = { root, arguments ->
             if (arguments.take(2) == BUILDS_ASKED) {
@@ -542,7 +549,7 @@ class WiringsTest {
 
     @Test
     fun `an external build logic edit triggers a sync for the previously requested file`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val watching = FakeWatching()
         synced.watching = watching
         val wirings = synced.wirings()
@@ -561,7 +568,7 @@ class WiringsTest {
 
     @Test
     fun `retries build discovery when git gives no answer and syncs the worktree once git responds`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val silent = AtomicBoolean(true)
         synced.watching = FakeWatching()
         synced.asked = { root, arguments -> if (silent.get()) null else gitOutput(root, arguments) }
@@ -587,7 +594,7 @@ class WiringsTest {
 
     @Test
     fun `keeps the previous wiring after a change and retries until git responds`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val watching = FakeWatching()
         val silent = AtomicBoolean()
         val listed = AtomicInteger()
@@ -621,7 +628,7 @@ class WiringsTest {
 
     @Test
     fun `logs a failed build logic read and still syncs after the next change`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val watching = FakeWatching()
         synced.watching = watching
         val log = CopyOnWriteArrayList<String>()
@@ -649,7 +656,7 @@ class WiringsTest {
 
     @Test
     fun `uses each variant named by the requested tasks once for subsequent analysis in the worktree`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val variants = """{"lintRelease": ["release"], "lintDebug": ["debug", "release"]}"""
         val lint = """{"lint": {"agp": "9.5.1", "variants": $variants}}"""
         val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": $lint}"""
@@ -668,7 +675,7 @@ class WiringsTest {
 
     @Test
     fun `rereads changed build logic on lookup but skips sync if no file was requested`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val watching = FakeWatching()
         synced.watching = watching
         val wirings = synced.wirings()
@@ -687,7 +694,7 @@ class WiringsTest {
 
     @Test
     fun `nearby unrelated edits leave cached wiring intact`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val watching = FakeWatching()
         synced.watching = watching
         val wirings = synced.wirings()
@@ -705,7 +712,7 @@ class WiringsTest {
 
     @Test
     fun `rereads build logic after missed change events`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val watching = FakeWatching()
         synced.watching = watching
         val wirings = synced.wirings()
@@ -722,7 +729,7 @@ class WiringsTest {
 
     @Test
     fun `watches build, script plugin and model directories and watches build sources recursively`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val watching = FakeWatching()
         synced.watching = watching
         val wirings = synced.wirings()
@@ -739,7 +746,7 @@ class WiringsTest {
 
     @Test
     fun `ignores models saved by older workers in a different format`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         val stored = synced.models().single()
         assertThat(stored.readText()).contains("\"format\":3")
@@ -753,7 +760,7 @@ class WiringsTest {
 
     @Test
     fun `reads a model in an older worker's format only once until it changes`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         val stored = synced.models().single()
         val current = stored.readText()
@@ -771,7 +778,7 @@ class WiringsTest {
 
     @Test
     fun `sync keeps shared data for sections the worker cannot parse`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.main.resolve("reported/shared/sample").createDirectories().resolve("x.json").writeText("""{"kept": true}""")
 
         synced.wirings().sync(synced.worktree)
@@ -782,8 +789,8 @@ class WiringsTest {
 
     @Test
     fun `uses a stale model until the next sync when the sync script or logic changes`() {
-        for (part in listOf(Home::syncScript, { home: Home -> home.syncLogic.resolve("sync.jar") })) {
-            val synced = SyncedRepository()
+        for ((index, part) in listOf(Home::syncScript, { home: Home -> home.syncLogic.resolve("sync.jar") }).withIndex()) {
+            val synced = SyncedRepository(temporary.resolve("part$index"))
             val file = part(synced.home)
             file.parent.createDirectories()
             file.writeText("reports one thing")
@@ -800,7 +807,7 @@ class WiringsTest {
 
     @Test
     fun `work that read the old model sees the new one immediately`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         wirings.sync(synced.worktree)
         synced.main.resolve("app/build.gradle").writeText("// changed\n")
@@ -820,7 +827,7 @@ class WiringsTest {
 
     @Test
     fun `resyncs immediately only if the build script changed again since the last sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         val script = synced.main.resolve("app/build.gradle")
         wirings.sync(synced.worktree)
@@ -842,7 +849,7 @@ class WiringsTest {
 
     @Test
     fun `caches sync errors until inputs change and skips the online retry`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
 
@@ -859,7 +866,7 @@ class WiringsTest {
 
     @Test
     fun `another module's file gets the same build sync failure without a retry`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val other = "lib/src/main/kotlin/B.kt"
         synced.main.resolve(other).also { it.parent.createDirectories() }.writeText("class B")
         synced.main.resolve("lib/build.gradle").writeText("// lib\n")
@@ -899,7 +906,7 @@ class WiringsTest {
 
     @Test
     fun `retries a failed sync for another module when its build script changes with the same mtime`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val other = "lib/src/main/kotlin/B.kt"
         val script = synced.main.resolve("lib/build.gradle")
         synced.main.resolve(other).also { it.parent.createDirectories() }.writeText("class B")
@@ -923,7 +930,7 @@ class WiringsTest {
 
     @Test
     fun `retries a failed sync for another module if its script was too new to detect later edits`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val other = "lib/src/main/kotlin/B.kt"
         synced.main.resolve(other).also { it.parent.createDirectories() }.writeText("class B")
         synced.main.resolve("lib/build.gradle").writeText("// lib\n")
@@ -945,7 +952,7 @@ class WiringsTest {
 
     @Test
     fun `retries lock failures after 15 seconds and increases the delay on later retries`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val later = Later()
         var now = Instant.parse("2030-01-01T00:00:00Z")
         val wirings = synced.wirings(GradleProcess, { now }, later) {}
@@ -977,7 +984,7 @@ class WiringsTest {
 
     @Test
     fun `the worker retries an initial sync after a lock failure in 15 seconds even without edits`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val later = Later()
         var now = Instant.parse("2030-01-01T00:00:00Z")
         val log = mutableListOf<String>()
@@ -1004,7 +1011,7 @@ class WiringsTest {
 
     @Test
     fun `retries after 1, 5 and 20 minutes, then only on a file edit or check after an hour`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val later = Later()
         var now = Instant.parse("2030-01-01T00:00:00Z")
         val wirings = synced.wirings(GradleProcess, { now }, later) {}
@@ -1039,7 +1046,7 @@ class WiringsTest {
 
     @Test
     fun `a failed manual sync reports and retries immediately only on a file change or check`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val later = Later()
         val wirings = synced.wirings(GradleProcess, { Instant.parse("2030-01-01T00:00:00Z") }, later) {}
         synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
@@ -1062,7 +1069,7 @@ class WiringsTest {
 
     @Test
     fun `clears sync failures on success, a build script change or a retry that no longer needs a sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val later = Later()
         val wirings = synced.wirings(GradleProcess, Instant::now, later) {}
         wirings.sync(synced.worktree)
@@ -1082,7 +1089,7 @@ class WiringsTest {
 
     @Test
     fun `waits for the file's build to finish syncing and returns immediately if no sync is running`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         val go = synced.base.resolve("go")
         wirings.sync(synced.worktree)
@@ -1102,7 +1109,7 @@ class WiringsTest {
 
     @Test
     fun `inspecting an unsynced checkout skips sync until a relevant file needs it`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
 
         assertThat(synced.agp(wirings)).isNull()
@@ -1120,7 +1127,7 @@ class WiringsTest {
 
     @Test
     fun `selects the synced model matching the worktree's script from two versions`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         synced.main.resolve("app/build.gradle").writeText("// app, changed\n")
         synced.report(synced.main, "9.6.0")
@@ -1134,7 +1141,7 @@ class WiringsTest {
 
     @Test
     fun `treats other versions as unsynced when the model holds jars for the catalog's pinned version`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
 
@@ -1148,7 +1155,7 @@ class WiringsTest {
 
     @Test
     fun `sync stores only Spotless steps referenced by a project`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.report(synced.main, FORMATTED_ROOT, APP, mapOf("held" to STATE, "unnamed" to STATE))
 
         synced.wirings().sync(synced.worktree)
@@ -1160,7 +1167,7 @@ class WiringsTest {
 
     @Test
     fun `changing a catalog version used by Spotless requires a new sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.report(synced.main, FORMATTED_ROOT, APP, mapOf("held" to STATE))
         synced.wirings().sync(synced.worktree)
         assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
@@ -1174,7 +1181,7 @@ class WiringsTest {
 
     @Test
     fun `changing the buf executable version in the catalog requires a new sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val catalog =
             SYNCED_CATALOG.replace("[libraries]", "buf = \"1.71.0\"\n\n[libraries]") +
                 "buf = { module = \"build.buf:buf\", version.ref = \"buf\" }\n"
@@ -1190,7 +1197,7 @@ class WiringsTest {
 
     @Test
     fun `staging or committing build logic leaves its fingerprint unchanged`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.main.resolve("build.gradle").writeText("// root, changed\n")
         synced.wirings().sync(synced.worktree)
 
@@ -1204,7 +1211,7 @@ class WiringsTest {
 
     @Test
     fun `checks untracked build logic by content regardless of filename and skips nested repos`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val added = synced.main.resolve("buildSrc/sp ace").createDirectories().resolve("\u00fc.kt")
         added.writeText("class First\n")
         git(synced.main.resolve("buildSrc/nested").createDirectories(), listOf("init", "--quiet"))
@@ -1219,7 +1226,7 @@ class WiringsTest {
 
     @Test
     fun `can still fingerprint build logic when an included build is outside the checkout`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.report(
             synced.main,
             """{"path": ":", "dir": "", "script": "build.gradle", "included": ["/elsewhere/conventions"]}""",
@@ -1236,7 +1243,7 @@ class WiringsTest {
 
     @Test
     fun `reports affected projects only for known changes limited to build scripts during sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         synced.report(synced.main, rootProject, """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {}}""", emptyMap())
         val told = mutableListOf<Set<String>?>()
@@ -1272,7 +1279,7 @@ class WiringsTest {
 
     @Test
     fun `reports the module for a backdated script replacement but no modules if properties change too`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         synced.report(synced.main, rootProject, """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {}}""", emptyMap())
         synced.main.resolve("app/gradle.properties").writeText("kept=1\n")
@@ -1304,7 +1311,7 @@ class WiringsTest {
 
     @Test
     fun `discards a sync if a build script changes mid-sync and retries on the next relevant file`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val logged = CopyOnWriteArrayList<String>()
         val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
         val edits = "sleep 0.05\necho '// written while Gradle ran' >> \"\$here/app/build.gradle\"\n"
@@ -1327,7 +1334,7 @@ class WiringsTest {
 
     @Test
     fun `discards the model and keeps the file waiting if a backdated script replaces one during sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val logged = CopyOnWriteArrayList<String>()
         synced.stamped = { Instant.now().plus(SETTLED) }
         val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
@@ -1345,7 +1352,7 @@ class WiringsTest {
 
     @Test
     fun `discards the model if a recently edited script is replaced mid-sync with the same mtime`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.stamped = { Instant.EPOCH }
         val wirings = synced.wirings(GradleProcess, Instant::now) {}
         val edits =
@@ -1366,7 +1373,7 @@ class WiringsTest {
 
     @Test
     fun `saves the model even if a tool file disappears from a hidden buildSrc directory during sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val kept = synced.main.resolve("buildSrc/.kotlin/sessions/kotlin-compiler-1.salive")
         kept.parent.createDirectories()
         kept.writeText("")
@@ -1383,7 +1390,7 @@ class WiringsTest {
 
     @Test
     fun `saves the model when the filesystem confirms a future-dated version catalog is unchanged`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.stamped = { Instant.now().plus(SETTLED) }
         val wirings = synced.wirings(GradleProcess, Instant::now) {}
         Files.setLastModifiedTime(synced.main.resolve("gradle/libs.versions.toml"), FileTime.from(Instant.now().plus(SETTLED)))
@@ -1396,7 +1403,7 @@ class WiringsTest {
 
     @Test
     fun `logs each sync's trigger, request time, wait time, duration and runner report on one line`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val ticks = AtomicLong()
         val runner =
             object : SyncRunner {
@@ -1430,7 +1437,7 @@ class WiringsTest {
 
     @Test
     fun `discards sync results if a build logic file is deleted during sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.main.resolve("gradle/extra.gradle").writeText("// extra\n")
         synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + "rm \"\$here/gradle/extra.gradle\"\n")
         val logged = CopyOnWriteArrayList<String>()
@@ -1447,7 +1454,7 @@ class WiringsTest {
 
     @Test
     fun `discards sync results if a version catalog changes during sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val edits = "sleep 0.05\necho '# written while Gradle ran' >> \"\$here/gradle/libs.versions.toml\"\n"
         synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + edits)
 
@@ -1457,7 +1464,7 @@ class WiringsTest {
 
     @Test
     fun `settings changes invalidate build logic unless only project includes change`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
 
         synced.main.resolve("settings.gradle").writeText("include ':app'\ninclude(':added')\n")
@@ -1469,8 +1476,8 @@ class WiringsTest {
 
     @Test
     fun `shows a sync queued behind another build's sync only until it starts`() {
-        val first = SyncedRepository()
-        val second = SyncedRepository()
+        val first = SyncedRepository(temporary.resolve("first"))
+        val second = SyncedRepository(temporary.resolve("second"))
         val begun = CountDownLatch(1)
         val release = CountDownLatch(1)
         val held =
@@ -1498,7 +1505,7 @@ class WiringsTest {
 
     @Test
     fun `reports a build script mismatch only if Gradle read different content from disk`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         val app = { read: String -> """{"path": ":app", "dir": "app", "script": "app/build.gradle", "read": "$read", "sections": {}}""" }
         val held = apiSha256(synced.main.resolve("app/build.gradle").readBytes())
@@ -1521,7 +1528,7 @@ class WiringsTest {
 
     @Test
     fun `keys projects by the script Gradle read so stale results stay stale after edits`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         val script = synced.main.resolve("app/build.gradle")
         val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "read": "${apiSha256(script.readBytes())}", "sections": {}}"""
@@ -1539,7 +1546,7 @@ class WiringsTest {
 
     @Test
     fun `two script writes trigger one sync after the last write's quiet period`() {
-        val quieted = Quieted()
+        val quieted = Quieted(temporary)
 
         quieted.write("// changed once\n", ago = 500)
         quieted.wirings.need(quieted.synced.worktree, SOURCE)
@@ -1565,7 +1572,7 @@ class WiringsTest {
 
     @Test
     fun `waits for the quiet period after a backdated build script replacement`() {
-        val quieted = Quieted()
+        val quieted = Quieted(temporary)
 
         quieted.write("// replaced\n", ago = 0)
         Files.setLastModifiedTime(quieted.script, FileTime.from(Instant.EPOCH))
@@ -1582,7 +1589,7 @@ class WiringsTest {
 
     @Test
     fun `skips the wait for a future-dated script unchanged throughout the quiet period`() {
-        val quieted = Quieted()
+        val quieted = Quieted(temporary)
 
         quieted.write("// dated ahead\n", ago = 0)
         Files.setLastModifiedTime(quieted.script, FileTime.from(Instant.now().plus(SETTLED)))
@@ -1596,7 +1603,7 @@ class WiringsTest {
 
     @Test
     fun `a waiter starts the sync immediately and the scheduled start does nothing`() {
-        val quieted = Quieted()
+        val quieted = Quieted(temporary)
 
         quieted.write("// changed\n", ago = 0)
         quieted.wirings.need(quieted.synced.worktree, SOURCE)
@@ -1615,7 +1622,7 @@ class WiringsTest {
 
     @Test
     fun `logs and skips a delayed sync if the script reverts to its synced contents`() {
-        val quieted = Quieted()
+        val quieted = Quieted(temporary)
         val before = quieted.script.readText()
 
         quieted.write("// changed\n", ago = 0)
@@ -1638,9 +1645,9 @@ class WiringsTest {
 
     @Test
     fun `the next sync log omits a skipped sync as its predecessor`() {
-        val quieted = Quieted()
+        val quieted = Quieted(temporary)
         val before = quieted.script.readText()
-        val other = linkedTo(quieted.synced.main)
+        val other = linkedTo(temporary.resolve("other"), quieted.synced.main)
         quieted.synced.report(other.root, "9.5.1")
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
         quieted.write("// changed\n", ago = 0)
@@ -1661,7 +1668,7 @@ class WiringsTest {
 
     @Test
     fun `starts a sync after five quiet periods even if writes continue`() {
-        val quieted = Quieted()
+        val quieted = Quieted(temporary)
 
         quieted.write("// changed 0\n", ago = 0)
         quieted.wirings.need(quieted.synced.worktree, SOURCE)
@@ -1679,7 +1686,7 @@ class WiringsTest {
 
     @Test
     fun `immediately retries a sync once if Gradle returns a model from before a build script edit`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         val script = synced.main.resolve("app/build.gradle")
         val before = apiSha256(script.readBytes())
@@ -1717,7 +1724,7 @@ class WiringsTest {
 
     @Test
     fun `rereads unwatched build logic and starts a sync for edits just after the first read`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.fresh = Duration.ofHours(1)
         val wirings = synced.wirings()
         wirings.sync(synced.worktree)
@@ -1734,7 +1741,7 @@ class WiringsTest {
 
     @Test
     fun `a relevant file triggers a sync when rereading a script catches an edit just after the first read`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.fresh = Duration.ofHours(1)
         val logged = CopyOnWriteArrayList<String>()
         val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
@@ -1754,7 +1761,7 @@ class WiringsTest {
 
     @Test
     fun `a log failure on rereading a script leaves the caller unaffected and the relevant file triggers sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.fresh = Duration.ofHours(1)
         val wirings =
             synced.wirings(GradleProcess, Instant::now) { line ->
@@ -1777,7 +1784,7 @@ class WiringsTest {
 
     @Test
     fun `if the file still needs a sync, retries once on a different route then waits for input changes`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         val app = { sets: String -> """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": [$sets], "sections": {}}""" }
         synced.report(synced.main, rootProject, app("\"main\""), emptyMap())
@@ -1829,7 +1836,7 @@ class WiringsTest {
 
     @Test
     fun `notifies the runner only if the requested file still needs a sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         val app = { sets: String -> """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": [$sets], "sections": {}}""" }
         synced.report(synced.main, rootProject, app("\"main\""), emptyMap())
@@ -1866,7 +1873,7 @@ class WiringsTest {
 
     @Test
     fun `concurrent requests for relevant files share one sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val wirings = synced.wirings()
         wirings.of(synced.worktree)
         val together = CountDownLatch(1)
@@ -1889,7 +1896,7 @@ class WiringsTest {
 
     @Test
     fun `after model storage the sync stays active until it ends but the requested file stops waiting`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val stored = CountDownLatch(1)
         val ending = CountDownLatch(1)
         val wirings =
@@ -1915,7 +1922,7 @@ class WiringsTest {
 
     @Test
     fun `skips a late request based on a missing model if a sync has since stored one`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val reading = CountDownLatch(1)
         val read = CountDownLatch(1)
         val held = AtomicBoolean()
@@ -1947,7 +1954,7 @@ class WiringsTest {
 
     @Test
     fun `skips the git build logic lookup when there is no cached model`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         synced.wirings().sync(synced.worktree)
         val nested = (1..3).map { "samples/sample$it" }
         nested.forEach { synced.main.resolve(it).createDirectories().resolve("settings.gradle").writeText("") }
@@ -1968,7 +1975,7 @@ class WiringsTest {
 
     @Test
     fun `skips nested builds with their own wrapper`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val nested = synced.main.resolve("other").createDirectories()
         nested.resolve("settings.gradle").writeText("")
         nested.resolve("gradlew").writeText(GRADLE_STAND_IN)
@@ -1980,8 +1987,8 @@ class WiringsTest {
 
     @Test
     fun `reports a sync only in its worktree and only while Gradle runs`() {
-        val synced = SyncedRepository()
-        val other = linkedTo(synced.main)
+        val synced = SyncedRepository(temporary)
+        val other = linkedTo(temporary.resolve("other"), synced.main)
         val during = mutableListOf<Boolean>()
         lateinit var wirings: Wirings
         val syncing =
@@ -2001,7 +2008,7 @@ class WiringsTest {
 
     @Test
     fun `logs the summary of earlier classpath reads after sync only if one is available`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val log = CopyOnWriteArrayList<String>()
         val wirings = synced.wirings({ _, _, _, _, _ -> 1 }, Instant::now) { log += it }
         val said = mutableListOf<String?>("classpaths read hold the classes of 2 source sets", null)

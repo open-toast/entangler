@@ -26,7 +26,9 @@ import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestMethodOrder
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import kotlin.io.path.appendText
 import kotlin.io.path.createDirectories
@@ -95,7 +97,7 @@ private const val OK = "OK"
 private const val SKIPPED = "SKIPPED"
 private const val RESCRIPTED = "a build script changed since the build was synced"
 
-private val shapes = Shapes(Installation.current(), System.getenv(), System.getProperty("user.home"))
+private lateinit var shapes: Shapes
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 class ShapesTest {
@@ -284,7 +286,7 @@ class ShapesTest {
     @Order(14)
     fun `without a fixture model, lint finds the fixture sources but still adds two extra jars`() {
         val model = shapes.worktree.resolve(FIXTURES_MODEL)
-        val aside = Files.createTempDirectory(shapes.worktree.resolve("notes/build"), "aside").resolve("model")
+        val aside = shapes.worktree.resolve("notes/build").resolve("aside").createDirectories().resolve("model")
         Files.move(model, aside)
         try {
             assertThat(differences("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin", lint = true))
@@ -549,7 +551,7 @@ class ShapesTest {
     fun `skips test lint when the main lint model is missing and names the task that generates it`() {
         val file = "$SUITE/FirstNote.kt"
         val model = shapes.worktree.resolve(MAIN_MODEL)
-        val aside = Files.createTempDirectory(shapes.worktree.resolve("notes/build"), "aside").resolve("model")
+        val aside = shapes.worktree.resolve("notes/build").resolve("aside").createDirectories().resolve("model")
         Files.move(model, aside)
         try {
             val said = shapes.check(file).getValue(file).getValue(LINT)
@@ -644,8 +646,13 @@ class ShapesTest {
 
     companion object {
         @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
         @BeforeAll
         fun prepare() {
+            shapes = Shapes(shared, Installation.current(), System.getenv(), System.getProperty("user.home"))
             val environment = System.getenv()
             val port = environment["ENTANGLER_PORT"]
             check(port != null && port != LIVE_PORT) { "the regression suite runs a worker on a port of its own: run it through Gradle" }

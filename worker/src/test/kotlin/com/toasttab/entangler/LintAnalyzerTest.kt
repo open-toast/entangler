@@ -43,10 +43,10 @@ private fun resources(root: Path, vararg files: String) {
 
 private const val ROOT_PROJECT = """{"path": ":", "dir": ""}"""
 
-private fun skipped(resolved: String): String {
+private fun skipped(directory: Path, resolved: String): String {
     val lint = """{"agp": "9.5.1", $resolved}"""
     val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []}, "sections": {"lint": $lint}}"""
-    val engine = SyncedEngine(ROOT_PROJECT, app)
+    val engine = SyncedEngine(directory, ROOT_PROJECT, app)
     return (LintAnalyzer(engine.host).plan(engine.target("app/src/main/kotlin/A.kt", "class A\n")) as Plan.Skip).reason
 }
 
@@ -55,8 +55,9 @@ class LintAnalyzerTest {
     fun `if git cannot list builds, skips only files lint reads`() {
         val plans =
             unlisted(
+                root,
                 listOf("app/src/main/kotlin/A.kt", "app/build.gradle.kts", "app/src/main/res/values/strings.xml", "README.md"),
-                ::LintAnalyzer
+                ::LintAnalyzer,
             )
 
         assertThat(plans).containsExactly(UNLISTED, UNLISTED, UNLISTED, "NotApplicable").inOrder()
@@ -70,8 +71,8 @@ class LintAnalyzerTest {
         val manifest = "app/src/main/AndroidManifest.xml"
 
         val plans =
-            listOf(linted, plain).map { app ->
-                val engine = SyncedEngine(ROOT_PROJECT, app)
+            listOf(linted, plain).mapIndexed { index, app ->
+                val engine = SyncedEngine(root.resolve("engine$index"), ROOT_PROJECT, app)
                 val plan = LintAnalyzer(engine.host).plan(engine.target(manifest, "<manifest/>\n"))
                 (plan as? Plan.Skip)?.reason ?: plan.toString()
             }
@@ -96,8 +97,8 @@ class LintAnalyzerTest {
             )
         val told = { plan: Plan -> (plan as? Plan.Skip)?.run { "$reason $sync" } ?: plan.toString() }
         val plans = { host: Host, engine: SyncedEngine -> files.map { told(LintAnalyzer(host).plan(engine.target(it, ""))) } }
-        val current = SyncedEngine(ROOT_PROJECT, """{"path": ":app", "dir": "app", "script": "app/build.gradle"}""")
-        val engine = SyncedEngine(ROOT_PROJECT, stale, runner = SyncedOnce())
+        val current = SyncedEngine(root.resolve("current"), ROOT_PROJECT, """{"path": ":app", "dir": "app", "script": "app/build.gradle"}""")
+        val engine = SyncedEngine(root.resolve("engine"), ROOT_PROJECT, stale, runner = SyncedOnce())
         engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
         val read =
             object : Build by engine.host.build {
@@ -126,13 +127,14 @@ class LintAnalyzerTest {
         val jar = root.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
         val gone = root.resolve("gone.jar")
 
-        assertThat(skipped(""""classpath": ["$jar"]""")).isEqualTo(
+        assertThat(skipped(root.resolve("resolved"), """"classpath": ["$jar"]""")).isEqualTo(
             "no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)"
         )
-        assertThat(skipped(""""classpath": ["$jar", "$gone"]""")).isEqualTo("$gone is gone, a jar of lint: sync again")
-        assertThat(skipped(""""unable": "Could not find com.android.tools.lint:lint-gradle:32.5.1.""""))
+        assertThat(skipped(root.resolve("missing"), """"classpath": ["$jar", "$gone"]""")).isEqualTo("$gone is gone, a jar of lint: sync again")
+        assertThat(skipped(root.resolve("unable"), """"unable": "Could not find com.android.tools.lint:lint-gradle:32.5.1.""""))
             .isEqualTo("Gradle could not resolve lint's jars: Could not find com.android.tools.lint:lint-gradle:32.5.1.")
-        assertThat(skipped(""""classpath": []""")).isEqualTo("the build was synced before a sync reported lint's jars: sync again")
+        assertThat(skipped(root.resolve("unreported"), """"classpath": []"""))
+            .isEqualTo("the build was synced before a sync reported lint's jars: sync again")
     }
 
     @Test
@@ -141,7 +143,7 @@ class LintAnalyzerTest {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
                 "sections": {"lint": {"agp": "9.5.1", "classpath": ["$jar"]}}}"""
-        val engine = SyncedEngine(ROOT_PROJECT, app)
+        val engine = SyncedEngine(root.resolve("engine"), ROOT_PROJECT, app)
         engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
 
         val skipped = LintAnalyzer(engine.host).plan(engine.target("app/src/main/kotlin/A.kt", "class A\n")) as Plan.Skip

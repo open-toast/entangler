@@ -18,12 +18,16 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import org.xml.sax.SAXParseException
-import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
-class XmlTest {
-    private val directory = Files.createTempDirectory("xml")
+class XmlTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("xml").createDirectories()
 
     @Test
     fun `parses XML from the root element`() {

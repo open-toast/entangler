@@ -17,15 +17,20 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import kotlin.io.path.readText
 
 private const val BEYOND_THE_LIMIT = 64L * 1024 * 1024 + 1
 
-class JournalTest {
-    private val directory = Files.createTempDirectory("journal").resolve("logs")
+class JournalTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("journal").createDirectories().resolve("logs")
     private val journal = Journal(directory, "events")
 
     @Test

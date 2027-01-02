@@ -18,15 +18,15 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.building
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeBytes
 
 private const val HOLDER = 4_711L
 
-private fun checkout(lock: ByteArray?): Path {
-    val root = Files.createTempDirectory("checkout").toRealPath()
+private fun checkout(directory: Path, lock: ByteArray?): Path {
+    val root = directory.createDirectories().toRealPath()
     if (lock != null) {
         root.resolve(".gradle/buildOutputCleanup").createDirectories().resolve("buildOutputCleanup.lock").writeBytes(lock)
     }
@@ -34,10 +34,13 @@ private fun checkout(lock: ByteArray?): Path {
 }
 
 class GradleLockTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `detects a Gradle build when a live process holds the build output lock`() {
         val asked = mutableListOf<Long>()
-        val root = checkout(heldLock("$HOLDER"))
+        val root = checkout(temporary, heldLock("$HOLDER"))
 
         val running = building(root) { asked.add(it) }
 
@@ -47,15 +50,15 @@ class GradleLockTest {
 
     @Test
     fun `ignores a Gradle lock whose owner has exited`() {
-        assertThat(building(checkout(heldLock("$HOLDER"))) { false }).isFalse()
+        assertThat(building(checkout(temporary, heldLock("$HOLDER"))) { false }).isFalse()
     }
 
     @Test
     fun `reports no Gradle build if the lock is missing or unheld`() {
         val free = heldLock("$HOLDER").copyOf(LOCK_STATE)
 
-        assertThat(building(checkout(free)) { true }).isFalse()
-        assertThat(building(checkout(null)) { true }).isFalse()
+        assertThat(building(checkout(temporary.resolve("free"), free)) { true }).isFalse()
+        assertThat(building(checkout(temporary.resolve("unlocked"), null)) { true }).isFalse()
     }
 
     @Test
@@ -64,8 +67,8 @@ class GradleLockTest {
         val state = held.copyOf().also { it[0] = 4 }
         val holder = held.copyOf().also { it[LOCK_STATE] = 4 }
 
-        assertThat(building(checkout(state)) { true }).isFalse()
-        assertThat(building(checkout(holder)) { true }).isFalse()
-        assertThat(building(checkout(heldLock("a daemon"))) { true }).isFalse()
+        assertThat(building(checkout(temporary.resolve("state"), state)) { true }).isFalse()
+        assertThat(building(checkout(temporary.resolve("holder"), holder)) { true }).isFalse()
+        assertThat(building(checkout(temporary.resolve("daemon"), heldLock("a daemon"))) { true }).isFalse()
     }
 }

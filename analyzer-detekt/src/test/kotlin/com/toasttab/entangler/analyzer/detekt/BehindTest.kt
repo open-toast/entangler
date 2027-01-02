@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -107,8 +108,10 @@ data class Pair(val left: Int, val right: Int) { val sum = left + right }
 
 private val TEXT = { file: Path -> runCatching { file.readText() }.getOrNull() }
 
-class BehindTest {
-    private val root: Path = Files.createTempDirectory("behind").toRealPath()
+class BehindTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val root: Path = temporary.resolve("behind").createDirectories().toRealPath()
     private val sources = root.resolve("lib/src/main/kotlin")
     private val set = Unbuilt("lib", "classes", listOf(sources), TASK, "")
     private val built = listOf(Built(set, COMPILED, root))
@@ -278,7 +281,7 @@ class BehindTest {
 
     @Test
     fun `other checkout's classes are stale if newer source differs there, is missing or is newer there too`() {
-        val other = Files.createTempDirectory("behind-other").toRealPath()
+        val other = temporary.resolve("behind-other").createDirectories().toRealPath()
         val lent = listOf(Built(set, COMPILED, other))
         val text = "package lib\n\nfun shape() = 1\n"
         val same = file("lib/src/main/kotlin/lib/Same.kt", text, COMPILED + 1)

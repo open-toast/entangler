@@ -30,24 +30,27 @@ import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.UncheckedIOException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 private const val ROOT = """{"path": ":", "dir": ""}"""
 
-private fun missing(app: String, sources: String = "main", rootProject: String = ROOT): Plan.Skip? {
-    val engine = SyncedEngine(rootProject, app)
+private fun missing(directory: Path, app: String, sources: String = "main", rootProject: String = ROOT): Plan.Skip? {
+    val engine = SyncedEngine(directory, rootProject, app)
     engine.host.classpath(engine.target("app/src/$sources/kotlin/A.kt", "class A\n")) { return it }
     return null
 }
 
-private fun missingClasspath(app: String): String? =
-    missing(app)?.reason
+private fun missingClasspath(directory: Path, app: String): String? =
+    missing(directory, app)?.reason
 
 private const val WRITTEN = 1_700_000_000_000L
 private const val TREES = 12
@@ -62,9 +65,12 @@ private fun uncompiled(engine: SyncedEngine): Plan.Skip? {
 }
 
 class HostTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `reports a git error on classpath lookup when git cannot list builds, not a missing module`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val host = hostOver(synced.home, synced.worktree, git = { _, _ -> null })
         var skipped: Plan.Skip? = null
 
@@ -81,7 +87,7 @@ class HostTest {
 
     @Test
     fun `explains why a module without Android lint has no classpath`() {
-        val reason = missingClasspath("""{"path": ":app", "dir": "app"}""")
+        val reason = missingClasspath(temporary, """{"path": ":app", "dir": "app"}""")
 
         assertThat(reason).isEqualTo("app does not run Android lint, whose model is where a classpath comes from")
     }
@@ -90,9 +96,9 @@ class HostTest {
     fun `no classpath until a worktree builds the module's lint model`() {
         val app = """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "sections": {"lint": {"agp": "9.5.1"}}}"""
 
-        assertThat(missingClasspath(app))
+        assertThat(missingClasspath(temporary.resolve("reason"), app))
             .isEqualTo("no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)")
-        assertThat(missing(app)?.tasks).isEmpty()
+        assertThat(missing(temporary.resolve("tasks"), app)?.tasks).isEmpty()
     }
 
     @Test
@@ -102,8 +108,8 @@ class HostTest {
                 """"libraries": {"behaviorTest": []}}"""
         val app = """{"path": ":app", "dir": "app", $compile, "sections": {"lint": {"agp": "9.5.1"}}}"""
 
-        val suite = missing(app, "behaviorTest")
-        val unread = missing(app, "screenshotTest")
+        val suite = missing(temporary.resolve("suite"), app, "behaviorTest")
+        val unread = missing(temporary.resolve("unread"), app, "screenshotTest")
 
         assertThat(suite?.reason)
             .isEqualTo(
@@ -134,7 +140,7 @@ class HostTest {
         val app = """{"path": ":app", "dir": "app", $compile, "sections": {"lint": {"agp": "9.5.1"}}}"""
         val sets = listOf("main", "debug", "test", "testDebug", "androidTest", "androidTestDebug", "testFixtures")
 
-        val named = sets.map { missing(app, it) }
+        val named = sets.map { missing(temporary.resolve(it), app, it) }
 
         assertThat(named.map { it?.tasks?.single() })
             .containsExactly(
@@ -155,7 +161,7 @@ class HostTest {
     @Test
     fun `returns no alternate or requested classpaths if no worktree has built the module's lint model`() {
         val app = """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "sections": {"lint": {"agp": "9.5.1"}}}"""
-        val engine = SyncedEngine(ROOT, app)
+        val engine = SyncedEngine(temporary, ROOT, app)
         val checkout = engine.target("app/src/main/kotlin/A.kt", "class A\n").checkout
 
         assertThat(engine.host.classpath(checkout, "app", "src/main", "release")).isNull()
@@ -164,7 +170,7 @@ class HostTest {
 
     @Test
     fun `lists files under a path once per span and on every request outside a span`() {
-        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val engine = SyncedEngine(temporary, ROOT, """{"path": ":app", "dir": "app"}""")
         val sources = engine.synced.worktree.root.resolve("app/src/main").createDirectories()
         val first = sources.resolve("kotlin").createDirectories().resolve("A.kt")
         first.writeText("class A\n")
@@ -192,7 +198,7 @@ class HostTest {
 
     @Test
     fun `walks each tree once per span, returns them in request order and fails if any walk fails`() {
-        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val engine = SyncedEngine(temporary, ROOT, """{"path": ":app", "dir": "app"}""")
         val root = engine.synced.worktree.root
         val trees = (1..TREES).map { root.resolve("lib$it/src").createDirectories() }
         val files = trees.map { tree -> tree.resolve("A.kt").also { it.writeText("class A\n") } }
@@ -218,7 +224,7 @@ class HostTest {
 
     @Test
     fun `reuses the span's source scan to identify code generation inputs`() {
-        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val engine = SyncedEngine(temporary, ROOT, """{"path": ":app", "dir": "app"}""")
         val root = engine.synced.worktree.root
         val resources = root.resolve("lib/src/main/res").createDirectories()
         val later = FileTime.fromMillis(System.currentTimeMillis() + Duration.ofDays(1).toMillis())
@@ -244,7 +250,7 @@ class HostTest {
 
     @Test
     fun `reads analyzer data once per span, counts it by name and rereads it on every request outside a span`() {
-        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val engine = SyncedEngine(temporary, ROOT, """{"path": ":app", "dir": "app"}""")
         val kept = engine.host.spanned<String, Int>("readings")
         var reads = 0
         val read = { key: String -> key.length + reads++ }
@@ -267,7 +273,7 @@ class HostTest {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
                 "sections": {"lint": {"agp": "9.5.1"}}}"""
-        val engine = SyncedEngine(ROOT, app)
+        val engine = SyncedEngine(temporary, ROOT, app)
         engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
         val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
 
@@ -287,7 +293,7 @@ class HostTest {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
                 "sections": {"lint": {"agp": "9.5.1"}}}"""
-        val engine = SyncedEngine(ROOT, app)
+        val engine = SyncedEngine(temporary, ROOT, app)
         engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
         val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
         val standing =
@@ -315,7 +321,7 @@ class HostTest {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
                 "sections": {"lint": {"agp": "9.5.1"}}}"""
-        val engine = SyncedEngine(ROOT, app)
+        val engine = SyncedEngine(temporary, ROOT, app)
         engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
         val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
         val failed = "failed at 2030-01-01T00:00:00Z (Timeout waiting to lock) and is tried again at 2030-01-01T00:00:15Z"
@@ -343,7 +349,7 @@ class HostTest {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
                 "sections": {"lint": {"agp": "9.5.1"}}}"""
-        val engine = SyncedEngine(ROOT, app)
+        val engine = SyncedEngine(temporary, ROOT, app)
         val module = engine.synced.worktree.root.resolve("app")
         val model = module.resolve("build/model/debug").createDirectories()
         val marker = model.resolve("module.xml")
@@ -379,8 +385,8 @@ class HostTest {
 
     @Test
     fun `uses the synced compile classpath when there is no lint model`() {
-        val jar = Files.createTempFile("library", ".jar").toRealPath()
-        val engine = SyncedEngine(ROOT, tasked("\"$jar\""))
+        val jar = temporary.resolve("library.jar").createFile().toRealPath()
+        val engine = SyncedEngine(temporary.resolve("engine"), ROOT, tasked("\"$jar\""))
 
         val classpath = engine.host.compiled(engine.target("app/src/main/kotlin/A.kt", "class A\n")) { error(it.reason) }
 
@@ -390,14 +396,14 @@ class HostTest {
 
     @Test
     fun `uses the lint classpath when no synced compile task covers the file`() {
-        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val engine = SyncedEngine(temporary, ROOT, """{"path": ":app", "dir": "app"}""")
 
         assertThat(uncompiled(engine)?.reason).isEqualTo("app does not run Android lint, whose model is where a classpath comes from")
     }
 
     @Test
     fun `requests a sync when an external jar on the compile classpath disappears`() {
-        val skip = uncompiled(SyncedEngine(ROOT, tasked("\"/gone/library.jar\"")))
+        val skip = uncompiled(SyncedEngine(temporary, ROOT, tasked("\"/gone/library.jar\"")))
 
         assertThat(skip?.reason).isEqualTo("/gone/library.jar is gone, which app/src/main compiles against: sync again")
         assertThat(skip?.sync).isTrue()
@@ -407,8 +413,8 @@ class HostTest {
     fun `reports a missing checkout jar on the compile classpath as unbuilt and names its build task`() {
         val resources = """, "compile": {"resources": {"app/build/r/debug/R.jar": {"task": "generateDebugRFile", "variant": "debug"}}}"""
 
-        val generated = uncompiled(SyncedEngine(ROOT, tasked("\"app/build/r/debug/R.jar\"", resources)))
-        val other = uncompiled(SyncedEngine(ROOT, tasked("\"app/build/merged/debug/classes.jar\"")))
+        val generated = uncompiled(SyncedEngine(temporary.resolve("generated"), ROOT, tasked("\"app/build/r/debug/R.jar\"", resources)))
+        val other = uncompiled(SyncedEngine(temporary.resolve("other"), ROOT, tasked("\"app/build/merged/debug/classes.jar\"")))
 
         assertThat(generated?.reason)
             .isEqualTo("not built here: app/build/r/debug/R.jar, which app/src/main compiles against (:app:generateDebugRFile generates it)")
@@ -424,7 +430,7 @@ class HostTest {
 
     @Test
     fun `stops using the compile classpath after a build script edit until the next sync`() {
-        val engine = SyncedEngine(ROOT, tasked("", """, "script": "app/build.gradle.kts", "scriptHash": "0""""))
+        val engine = SyncedEngine(temporary, ROOT, tasked("", """, "script": "app/build.gradle.kts", "scriptHash": "0""""))
         engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
 
         val skip = uncompiled(engine)
@@ -436,7 +442,7 @@ class HostTest {
 
     @Test
     fun `a sync holding the Gradle build lock does not count as a running build`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val lock = synced.main.resolve(".gradle/buildOutputCleanup").createDirectories().resolve("buildOutputCleanup.lock")
         lock.writeBytes(heldLock(ProcessHandle.current().pid().toString()))
         val during = mutableListOf<Boolean>()
@@ -460,7 +466,7 @@ class HostTest {
 
     @Test
     fun `a changed build script triggers sync when a file is deferred but a build lookup alone does not`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         lateinit var wirings: Wirings
         val host = hostOver(synced.home, synced.worktree) { wirings = it }
         synced.main.resolve("app/build.gradle").writeText("// changed\n")
@@ -481,7 +487,7 @@ class HostTest {
 
     @Test
     fun `defers read-only analysis after a build script change without requesting a sync`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         lateinit var wirings: Wirings
         val host = hostOver(synced.home, synced.worktree) { wirings = it }
         synced.main.resolve("app/build.gradle").writeText("// changed\n")
@@ -501,7 +507,7 @@ class HostTest {
 
     @Test
     fun `files deferred for the same module request sync once per span and again outside it`() {
-        val synced = SyncedRepository()
+        val synced = SyncedRepository(temporary)
         val host = hostOver(synced.home, synced.worktree)
         synced.main.resolve("app/build.gradle").writeText("// changed\n")
         val files = listOf("app/src/main/kotlin/A.kt", "app/src/main/kotlin/B.kt", "app/src/test/kotlin/C.kt")

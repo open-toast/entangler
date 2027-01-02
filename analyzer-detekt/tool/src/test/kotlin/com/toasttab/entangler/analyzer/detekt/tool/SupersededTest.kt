@@ -27,10 +27,11 @@ import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.telling
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.lang.reflect.Proxy
-import java.nio.file.Files
+import java.nio.file.Path
 import java.time.InstantSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -46,8 +47,10 @@ private class Placed(
         at
 }
 
-class SupersededTest {
-    private val classes = Files.createTempDirectory("superseded")
+class SupersededTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val classes = temporary.resolve("superseded").createDirectories()
     private val library = Library(EverythingGlobalScope())
     private val superseded = Superseded(listOf(library), listOf(classes.toString(), "$classes/absent.jar"))
     private val facades = Facades()
@@ -130,7 +133,7 @@ class SupersededTest {
 
     @Test
     fun `each reply explains skipped checks only if the compiler can't tell which declaration won`() {
-        val base = Files.createTempDirectory("untelling")
+        val base = temporary.resolve("untelling").createDirectories()
         val jar = base.resolve("lib.jar").also { write(it, base.resolve("work"), "Open" to "public @interface Open {}") }
         val source = "package app\n\nfun f(): Int = 1\n"
 
@@ -149,7 +152,7 @@ class SupersededTest {
 
     @Test
     fun `each reply explains skipped checks only if the library search scope is inaccessible`() {
-        val base = Files.createTempDirectory("unhidden")
+        val base = temporary.resolve("unhidden").createDirectories()
         val jar = base.resolve("lib.jar").also { write(it, base.resolve("work"), "Open" to "public @interface Open {}") }
         val source = "package app\n\nfun f(): Int = 1\n"
         val unseeing = { _: List<Any>, classpath: List<String> -> Superseded(listOf(Any()), classpath) }

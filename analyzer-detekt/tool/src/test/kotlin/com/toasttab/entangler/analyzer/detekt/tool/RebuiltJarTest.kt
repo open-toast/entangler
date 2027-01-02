@@ -29,6 +29,7 @@ import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.Warnings
 import com.toasttab.entangler.analyzer.shared.telling
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -47,9 +48,12 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
 
 class RebuiltJarTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `a new setup sees the updated contents of a rebuilt jar`() {
-        val directory = Files.createTempDirectory("rebuilt-jar")
+        val directory = temporary.resolve("rebuilt-jar").createDirectories()
         val jar = directory.resolve("lib.jar")
         DetektTool().use { tool ->
             write(jar, directory.resolve("first"), "Api" to "public class Api { public static int one() { return 1; } }")
@@ -70,7 +74,7 @@ class RebuiltJarTest {
 
     @Test
     fun `rebuilding setup to hide a compiled copy picks up a jar rebuilt since the first setup`() {
-        val directory = Files.createTempDirectory("rebuilt-hidden")
+        val directory = temporary.resolve("rebuilt-hidden").createDirectories()
         val jar = directory.resolve("lib.jar")
         val beside = directory.resolve("beside.jar")
         write(beside, directory.resolve("copies"), "StepsKt" to "public class StepsKt { public static int steps() { return 1; } }")
@@ -98,7 +102,7 @@ class RebuiltJarTest {
 
     @Test
     fun `an unreadable jar fails the request and a new setup resolves its contents once readable`() {
-        val directory = Files.createTempDirectory("unread-jar")
+        val directory = temporary.resolve("unread-jar").createDirectories()
         val jar = directory.resolve("lib.jar")
         val whole = directory.resolve("whole.jar")
         write(whole, directory.resolve("whole"), "Api" to "public class Api { public static int one() { return 1; } }")
@@ -119,7 +123,7 @@ class RebuiltJarTest {
 
     @Test
     fun `rereading jars during setup fails the request and the next setup succeeds`() {
-        val directory = Files.createTempDirectory("reread-jar")
+        val directory = temporary.resolve("reread-jar").createDirectories()
         val jar = directory.resolve("lib.jar")
         write(jar, directory.resolve("lib"), "Api" to "public class Api { public static int one() { return 1; } }")
         val source = "package app\n\nfun made(): List<Int> = listOf(lib.Api.one())\n"
@@ -144,7 +148,7 @@ class RebuiltJarTest {
 
     @Test
     fun `an empty jar counts as readable`() {
-        val directory = Files.createTempDirectory("empty-jar")
+        val directory = temporary.resolve("empty-jar").createDirectories()
         val jar = directory.resolve("empty.jar")
         JarOutputStream(jar.outputStream()).close()
 
@@ -155,7 +159,7 @@ class RebuiltJarTest {
 
     @Test
     fun `a setup resolves its own classpath during and after a rebuild of another setup's jar`() {
-        val directory = Files.createTempDirectory("rebuilt-beside")
+        val directory = temporary.resolve("rebuilt-beside").createDirectories()
         val steady = directory.resolve("steady.jar")
         val rebuilt = directory.resolve("rebuilt.jar")
         write(steady, directory.resolve("steady"), "Api" to "public class Api { public static int one() { return 1; } }")

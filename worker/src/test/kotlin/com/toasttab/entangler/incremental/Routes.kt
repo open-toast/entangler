@@ -28,8 +28,10 @@ import kotlin.io.path.writeText
 
 internal val NOW: Instant = Instant.parse("2026-01-02T03:04:05Z")
 
-internal class Places {
-    val base: Path = Files.createTempDirectory("route").toRealPath()
+internal class Places(
+    directory: Path
+) {
+    val base: Path = directory.createDirectories().toRealPath()
     val build: Path = base.resolve("checkout").createDirectories()
     val out: Path = base.resolve("out").createDirectories()
     val agent: Path = base.resolve("gradle-agent.jar")

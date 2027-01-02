@@ -33,8 +33,10 @@ class FilesTest {
     @TempDir
     lateinit var temporary: Path
 
+    private var trees = 0
+
     private fun tree(vararg files: Pair<String, String>): Path =
-        tree(Files.createTempDirectory(temporary.toRealPath(), "files"), *files)
+        tree(temporary.toRealPath().resolve("files${trees++}").createDirectories(), *files)
 
     @Test
     fun `copies every file and directory in the tree`() {

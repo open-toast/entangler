@@ -18,7 +18,6 @@ package com.toasttab.entangler.regression
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -303,11 +302,13 @@ class AgainstGradleTest {
     @TempDir
     lateinit var temporary: Path
 
+    private var directories = 0
+
     private fun permitted(
         worker: List<Pair<String, Set<Finding>>>,
         task: List<Set<Finding>> = listOf(setOf(NO_PERMISSION, NOT_ASKED), setOf(NOT_ASKED))
     ) =
-        Permitted(Files.createTempDirectory(temporary.toRealPath(), "permitted"), worker, task)
+        Permitted(temporary.toRealPath().resolve("permitted${directories++}").createDirectories(), worker, task)
 
     @Test
     fun `passes if the worker tracks manifest edits whether it answers or declines before the merge`() {
@@ -347,7 +348,7 @@ class AgainstGradleTest {
     }
 
     private fun module(): Module =
-        Module(Files.createTempDirectory(temporary.toRealPath(), "against"))
+        Module(temporary.toRealPath().resolve("against${directories++}").createDirectories())
 
     @Test
     fun `passes when worker findings match Gradle in every file`() {

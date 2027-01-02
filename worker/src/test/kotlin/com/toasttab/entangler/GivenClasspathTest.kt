@@ -26,6 +26,7 @@ import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -70,8 +71,10 @@ private const val GIVEN =
   ]
 }"""
 
-class GivenClasspathTest {
-    private val root: Path = Files.createTempDirectory("given").toRealPath()
+class GivenClasspathTest(
+    @TempDir temporary: Path
+) {
+    private val root: Path = temporary.resolve("given").createDirectories().toRealPath()
     private val worktree = Worktree(SPANS, root, Repo(root, Unwatched))
     private val wiring =
         Wiring(

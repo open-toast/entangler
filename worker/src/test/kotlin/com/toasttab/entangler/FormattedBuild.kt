@@ -77,34 +77,41 @@ internal fun publish(
     }
 }
 
-internal val ktlintRepository: Path by lazy {
-    val repository = Files.createTempDirectory("ktlint-repository").toRealPath()
+private fun ktlintRepositoryAt(directory: Path): Path {
+    val repository = directory.createDirectories().toRealPath()
     val jars = System.getProperty("entangler.ktlintJars").split(File.pathSeparator).map(Path::of)
     val cli = jars.first { it.name == "ktlint-cli-$KTLINT.jar" }
     val others = jars - cli
     others.forEachIndexed { index, jar -> publish(repository, "fetched", "jar$index", "1", jar, emptyList()) }
     publish(repository, "com.pinterest.ktlint", "ktlint-cli", KTLINT, cli, others.indices.map { "fetched:jar$it:1" })
-    repository
+    return repository
 }
 
 internal val DETEKT_VERSION: String = System.getProperty("entangler.detekt")
 
-internal val detektRepository: Path by lazy {
-    val repository = Files.createTempDirectory("detekt-repository").toRealPath()
+private fun detektRepositoryAt(directory: Path): Path {
+    val repository = directory.createDirectories().toRealPath()
     val jars = System.getProperty("entangler.detektJars").split(File.pathSeparator).map(Path::of)
     val cli = jars.first { it.name == "detekt-cli-$DETEKT_VERSION.jar" }
     val others = jars - cli
     others.forEachIndexed { index, jar -> publish(repository, "fetched.detekt", "jar$index", "1", jar, emptyList()) }
     publish(repository, "dev.detekt", "detekt-cli", DETEKT_VERSION, cli, others.indices.map { "fetched.detekt:jar$it:1" })
-    repository
+    return repository
 }
 
 internal class FormattedBuild(
+    directory: Path,
     ruleSet: String,
     elsewhere: String? = null,
     more: String = ""
 ) {
-    val root: Path = Files.createTempDirectory("formatted").toRealPath()
+    val base: Path = directory.createDirectories().toRealPath()
+
+    val ktlintRepository: Path = ktlintRepositoryAt(base.resolve("ktlint-repository"))
+
+    val detektRepository: Path = detektRepositoryAt(base.resolve("detekt-repository"))
+
+    val root: Path = base.resolve("formatted").createDirectories()
 
     val reported: Path = root.resolve("reported")
 
@@ -206,7 +213,7 @@ internal class FormattedBuild(
 }
 
 internal class FormattedRepository(
-    val build: FormattedBuild = FormattedBuild(RULES),
+    val build: FormattedBuild,
     tagged: String? = null,
     vararg ignored: String
 ) {
@@ -222,11 +229,11 @@ internal class FormattedRepository(
             git(build.root, listOf("tag", tagged))
             build.sync().build()
         }
-        host = hostOf(worktree)
+        host = hostOf(build.base, worktree)
     }
 
-    fun linked(): Worktree =
-        linkedTo(build.root)
+    fun linked(directory: Path): Worktree =
+        linkedTo(directory, build.root)
 
     fun target(checkout: Worktree, relPath: String, content: String): Target {
         val file = checkout.root.resolve(relPath)
@@ -235,5 +242,3 @@ internal class FormattedRepository(
         return Target(checkout, relPath, content)
     }
 }
-
-internal val formatted: FormattedRepository by lazy { FormattedRepository() }

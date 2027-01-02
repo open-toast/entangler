@@ -36,8 +36,10 @@ class TodoTest {
     @TempDir
     lateinit var temporary: Path
 
+    private var trees = 0
+
     private fun tree(vararg files: Pair<String, String>): Path =
-        tree(Files.createTempDirectory(temporary, "todo"), *files)
+        tree(temporary.resolve("todo${trees++}").createDirectories(), *files)
 
     @Test
     fun `uses the configured Android SDK for the to-do app if the path is a directory`() {

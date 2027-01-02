@@ -26,12 +26,17 @@ import org.jetbrains.kotlin.gradle.internal.KaptWithoutKotlincTask
 import org.jetbrains.kotlin.gradle.tasks.FriendlessCompile
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.Callable
+import kotlin.io.path.createDirectories
 
-class ProjectReaderTest {
-    private val checkout = Checkout()
+class ProjectReaderTest(
+    @TempDir temporary: Path
+) {
+    private val checkout = Checkout(temporary.resolve("checkout").createDirectories())
     private val project = checkout.project
 
     @Test

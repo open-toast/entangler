@@ -18,6 +18,7 @@ package com.toasttab.entangler.analyzer.detekt.tool
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -32,11 +33,6 @@ import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
 
-private val directory = Files.createTempDirectory("compiler-plugins")
-private val jar =
-    directory.resolve("lib.jar").also {
-        write(it, directory.resolve("work"), "Open" to "public @interface Open {}", "Experimental" to "public class Experimental {}")
-    }
 private val allOpen = System.getProperty("entangler.compilerPlugin")
 
 private const val OPENED = "package app\n\n@lib.Open\nclass Base\n\nclass Derived : Base()\n\nfun f() {\n}\n"
@@ -55,6 +51,7 @@ private const val PLUGIN_LOADS = "entangler.test.plugin.loads"
 private const val UNKNOWN = "and the compiler errors it would add or remove are not known"
 
 internal fun plugin(
+    directory: Path,
     name: String,
     id: String,
     registers: String,
@@ -136,10 +133,18 @@ internal const val FAILS_LATER =
 private fun compiler(plugins: List<String>, options: List<String> = emptyList(), whole: Boolean = true, arguments: List<String> = emptyList()) =
     DetektCompiler(null, null, arguments, plugins, options, whole)
 
-private fun request(setup: String, content: String, compiler: DetektCompiler) =
-    request(setup, directory, jar, content, compiler = compiler)
+class CompilerPluginsTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("compiler-plugins").createDirectories()
+    private val jar =
+        directory.resolve("lib.jar").also {
+            write(it, directory.resolve("work"), "Open" to "public @interface Open {}", "Experimental" to "public class Experimental {}")
+        }
 
-class CompilerPluginsTest {
+    private fun request(setup: String, content: String, compiler: DetektCompiler) =
+        request(setup, directory, jar, content, compiler = compiler)
+
     @Test
     fun `compiles with the compile task's plugin and applies its options`() {
         DetektTool().use { tool ->
@@ -174,7 +179,7 @@ class CompilerPluginsTest {
 
     @Test
     fun `reports why an unknown plugin failed to load and keeps all compiler errors`() {
-        val broken = plugin("broken", "app.broken", OTHER_COMPILER)
+        val broken = plugin(directory, "broken", "app.broken", OTHER_COMPILER)
         val said = "the compiler plugin app.broken was not loaded (java.lang.NoSuchMethodError: made for another compiler), $UNKNOWN"
         DetektTool().use { tool ->
             val reply = tool.analyze(request("broken", UNRESOLVED, compiler(listOf(broken))))
@@ -205,7 +210,7 @@ class CompilerPluginsTest {
 
     @Test
     fun `a missing Parcelize plugin explains only unimplemented members`() {
-        val parcelize = plugin("parcelize", PARCELIZE, OTHER_COMPILER)
+        val parcelize = plugin(directory, "parcelize", PARCELIZE, OTHER_COMPILER)
         DetektTool().use { tool ->
             val unimplemented = tool.analyze(request("parcelize", UNIMPLEMENTED, compiler(listOf(parcelize))))
             val unresolved = tool.analyze(request("parcelize", UNRESOLVED, compiler(listOf(parcelize))))
@@ -223,7 +228,7 @@ class CompilerPluginsTest {
 
     @Test
     fun `loads a plugin whose registrar cannot report its id and reports the compiler error`() {
-        val untold = plugin("untold", "app.untold", "", tells = NO_ID)
+        val untold = plugin(directory, "untold", "app.untold", "", tells = NO_ID)
         DetektTool().use { tool ->
             val reply = tool.analyze(request("untold", UNRESOLVED, compiler(listOf(untold))))
 
@@ -237,7 +242,7 @@ class CompilerPluginsTest {
 
     @Test
     fun `uses the option processor's id for a failed plugin when the registrar has none`() {
-        val untold = plugin("untold-known", "app.untold", OTHER_COMPILER, tells = NO_ID, processes = PARCELIZE)
+        val untold = plugin(directory, "untold-known", "app.untold", OTHER_COMPILER, tells = NO_ID, processes = PARCELIZE)
         DetektTool().use { tool ->
             val unimplemented = tool.analyze(request("untold-known", UNIMPLEMENTED, compiler(listOf(untold))))
             val unresolved = tool.analyze(request("untold-known", UNRESOLVED, compiler(listOf(untold))))
@@ -251,7 +256,7 @@ class CompilerPluginsTest {
 
     @Test
     fun `names a failed plugin by jar when no id is available and keeps all compiler errors`() {
-        val untold = plugin("untold-unknown", "app.untold", OTHER_COMPILER, tells = NO_ID)
+        val untold = plugin(directory, "untold-unknown", "app.untold", OTHER_COMPILER, tells = NO_ID)
         DetektTool().use { tool ->
             val reply = tool.analyze(request("untold-unknown", UNIMPLEMENTED, compiler(listOf(untold))))
 
@@ -263,8 +268,8 @@ class CompilerPluginsTest {
 
     @Test
     fun `drops a plugin after its first call fails and keeps errors it is not known to cause`() {
-        val later =
-            plugin("later", "app.later", "storage.registerExtension(FirExtensionRegistrarAdapter.Companion, new Later());", FAILS_LATER)
+        val registers = "storage.registerExtension(FirExtensionRegistrarAdapter.Companion, new Later());"
+        val later = plugin(directory, "later", "app.later", registers, FAILS_LATER)
         val failed = "a request failed with the compile task's plugins loaded: java.lang.NoSuchMethodError: made for another compiler"
         DetektTool().use { tool ->
             val first = tool.analyze(request("later", UNRESOLVED, compiler(listOf(later))))
@@ -281,7 +286,7 @@ class CompilerPluginsTest {
     @Test
     fun `if Parcelize fails on first use, suppresses only missing implementation errors`() {
         val registers = "storage.registerExtension(FirExtensionRegistrarAdapter.Companion, new Later());"
-        val later = plugin("later-known", PARCELIZE, registers, FAILS_LATER)
+        val later = plugin(directory, "later-known", PARCELIZE, registers, FAILS_LATER)
         DetektTool().use { tool ->
             val unresolved = tool.analyze(request("later-known", UNRESOLVED, compiler(listOf(later))))
             val unimplemented = tool.analyze(request("later-known", UNIMPLEMENTED, compiler(listOf(later))))
@@ -296,7 +301,7 @@ class CompilerPluginsTest {
 
     @Test
     fun `reports a plugin as unloaded if its jar lists only an unsupported registrar`() {
-        val former = plugin("former", "app.former", "", processes = "app.former", service = FORMER_REGISTRAR)
+        val former = plugin(directory, "former", "app.former", "", processes = "app.former", service = FORMER_REGISTRAR)
         DetektTool().use { tool ->
             val reply = tool.analyze(request("former", UNRESOLVED, compiler(listOf(former))))
             val clean = tool.analyze(request("former", CLEAN, compiler(listOf(former))))
@@ -341,7 +346,7 @@ class CompilerPluginsTest {
                 throw new IllegalStateException(element.getName());
             }
             """
-        val bundling = plugin("bundling", "app.bundling", names)
+        val bundling = plugin(directory, "bundling", "app.bundling", names)
         DetektTool().use { tool ->
             val reply = tool.analyze(request("bundling", UNRESOLVED, compiler(listOf(bundling))))
 
@@ -353,7 +358,7 @@ class CompilerPluginsTest {
     fun `setups share a compiler plugin's classes until all are released or its jar is rebuilt`() {
         System.clearProperty(PLUGIN_LOADS)
         val counting = "static { System.setProperty(\"$PLUGIN_LOADS\", String.valueOf(Integer.getInteger(\"$PLUGIN_LOADS\", 0) + 1)); }"
-        val counted = Path.of(plugin("counted", "app.counted", "", extra = counting))
+        val counted = Path.of(plugin(directory, "counted", "app.counted", "", extra = counting))
         val loads = { Integer.getInteger(PLUGIN_LOADS, 0) }
         DetektTool().use { tool ->
             listOf("one", "two").forEach { tool.analyze(request(it, CLEAN, compiler(listOf(counted.toString())))) }
@@ -378,7 +383,7 @@ class CompilerPluginsTest {
             storage.registerDisposable(() -> { throw new IllegalStateException("cannot be disposed of"); });
             storage.registerDisposable(() -> new java.io.File("$marker").mkdir());
             """
-        val disposing = plugin("disposing", "app.disposing", disposes)
+        val disposing = plugin(directory, "disposing", "app.disposing", disposes)
         val during =
             DetektTool().use { tool ->
                 tool.analyze(request("disposing", UNRESOLVED, compiler(listOf(disposing)))) to marker.exists()
@@ -408,7 +413,7 @@ class CompilerPluginsTest {
 
     @Test
     fun `skips plugins with missing jars and keeps errors they are not known to cause`() {
-        val parcelize = plugin("parcelize-beside", PARCELIZE, "")
+        val parcelize = plugin(directory, "parcelize-beside", PARCELIZE, "")
         val gone = directory.resolve("gone.jar").toString()
         DetektTool().use { tool ->
             val reply = tool.analyze(request("gone", UNRESOLVED, compiler(listOf(gone), whole = false)))

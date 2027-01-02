@@ -101,7 +101,7 @@ internal fun run(arguments: List<String>, environment: Map<String, String>): Int
         return 2
     }
     val log = WorkerLog(home.logs.resolve("worker.log"), InstantSource.system())
-    return Worker(home, environment, log, Timers(log::failure), ::monotonic).serve()
+    return Worker(home, environment, log, Timers(log::failure), ::monotonic) { Runtime.getRuntime().addShutdownHook(Thread(it)) }.serve()
 }
 
 internal class Worker(
@@ -109,7 +109,8 @@ internal class Worker(
     environment: Map<String, String>,
     private val log: WorkerLog,
     private val deadlines: Deadlines,
-    private val now: () -> Duration
+    private val now: () -> Duration,
+    private val atExit: (() -> Unit) -> Unit
 ) {
     private val watching = FileSystems.getDefault().newWatchService()
     private val watcher = DirectoryWatcher(watching, notified(watching), log::failure)
@@ -287,12 +288,10 @@ internal class Worker(
         shadows.clear()
         baselines.clear()
         wirings.clear()
-        Runtime.getRuntime().addShutdownHook(
-            Thread {
-                home.socket.deleteIfExists()
-                stats.close()
-            }
-        )
+        atExit {
+            home.socket.deleteIfExists()
+            stats.close()
+        }
         try {
             fronts.listenHttp(home.port)
         } catch (failure: IOException) {

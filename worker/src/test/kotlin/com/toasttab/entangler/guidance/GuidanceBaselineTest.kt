@@ -23,6 +23,8 @@ import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -30,7 +32,9 @@ import kotlin.io.path.deleteExisting
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-internal class GuidanceBaselineTest : GuidanceSetup() {
+internal class GuidanceBaselineTest(
+    @TempDir temporary: Path
+) : GuidanceSetup(temporary) {
     @Test
     fun `idle sessions release compiler sessions and only get new findings when they resume`() {
         sync()

@@ -25,6 +25,7 @@ import com.toasttab.entangler.transport.Fronts
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.io.InputStream
 import java.net.StandardProtocolFamily
@@ -63,10 +64,13 @@ private class Ran(
 private const val PORT = 47912
 
 @Timeout(60)
-class LauncherTest {
-    private val home = Files.createTempDirectory(Path.of("/tmp"), "launcher").toRealPath()
+class LauncherTest(
+    @TempDir(factory = ShortTempDir::class)
+    temporary: Path
+) {
+    private val home = temporary.resolve("launcher").createDirectories().toRealPath()
     private val launcher = home.resolve("bin").createDirectories().resolve("entangle")
-    private val elsewhere = Files.createTempDirectory("elsewhere").toRealPath()
+    private val elsewhere = temporary.resolve("elsewhere").createDirectories().toRealPath()
     private val user = home.resolve("user").createDirectories()
     private val runtime = home.resolve("r")
     private val standIns = home.resolve("standins").createDirectories()
@@ -123,7 +127,6 @@ class LauncherTest {
         worker.close()
         replaced.close()
         leaving?.close()
-        listOf(home, elsewhere).forEach { it.toFile().deleteRecursively() }
     }
 
     private val socket

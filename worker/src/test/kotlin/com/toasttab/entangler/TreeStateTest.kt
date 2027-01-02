@@ -34,6 +34,7 @@ import com.toasttab.entangler.workspace.rewriting
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -56,8 +57,8 @@ private fun gitAt(root: Path, at: Long, vararg args: String) {
     gitAt(root, at, args.toList())
 }
 
-private fun repository(at: Long? = null): Path {
-    val root = Files.createTempDirectory("tree-state")
+private fun repository(directory: Path, at: Long? = null): Path {
+    val root = directory.createDirectories()
     git(root, "init", "--quiet")
     root.resolve("src").createDirectories()
     root.resolve("src/Kept.kt").writeText("class Kept\n")
@@ -74,14 +75,17 @@ private fun repository(at: Long? = null): Path {
 }
 
 class TreeStateTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `lists no changes for an unchanged tree`() {
-        assertThat(readTreeState(repository())!!.present).isEmpty()
+        assertThat(readTreeState(repository(temporary))!!.present).isEmpty()
     }
 
     @Test
     fun `lists changed, new and renamed files that still exist`() {
-        val root = repository()
+        val root = repository(temporary)
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
         root.resolve("src/New File.kt").writeText("class New\n")
         root.resolve("src/Gone.kt").deleteExisting()
@@ -91,7 +95,7 @@ class TreeStateTest {
 
     @Test
     fun `lists files in a new directory except ignored files`() {
-        val root = repository()
+        val root = repository(temporary)
         root.resolve("new module/src/deep").createDirectories()
         root.resolve("new module/build").createDirectories()
         root.resolve("new module/src/First.kt").writeText("class First\n")
@@ -102,7 +106,7 @@ class TreeStateTest {
 
     @Test
     fun `flags a truncated list of new files`() {
-        val root = repository()
+        val root = repository(temporary.resolve("root"))
         val added = root.resolve("added").createDirectories()
         repeat(5_001) { added.resolve("$it.txt").writeText("") }
 
@@ -110,12 +114,12 @@ class TreeStateTest {
 
         assertThat(state.present).hasSize(5_000)
         assertThat(state.whole).isFalse()
-        assertThat(readTreeState(repository())!!.whole).isTrue()
+        assertThat(readTreeState(repository(temporary.resolve("unchanged")))!!.whole).isTrue()
     }
 
     @Test
     fun `reads several files as they were at the commit`() {
-        val root = repository()
+        val root = repository(temporary)
         root.resolve("src/Kept.kt").writeText("class Changed\n")
         val committed = readCommitted(root, "HEAD", listOf("src/Missing.kt", "src/Kept.kt", "src", "src/Old Name.kt", "src/Also Missing.kt"))
         assertThat(committed).containsExactlyEntriesIn(mapOf("src/Kept.kt" to "class Kept\n", "src/Old Name.kt" to "class Renamed\n"))
@@ -123,12 +127,12 @@ class TreeStateTest {
 
     @Test
     fun `treats committed content as unknown when git can't report it`() {
-        assertThat(readCommitted(Files.createTempDirectory("not-a-repository"), "HEAD", listOf("src/Kept.kt"))).isNull()
+        assertThat(readCommitted(temporary.resolve("not-a-repository").createDirectories(), "HEAD", listOf("src/Kept.kt"))).isNull()
     }
 
     @Test
     fun `distinguishes an unreadable file in a commit from a missing file`() {
-        val root = repository()
+        val root = repository(temporary)
         corrupt(root, "class Kept\n")
 
         assertThat(readCommitted(root, "HEAD", listOf("src/Kept.kt", "src/Missing.kt"))).isNull()
@@ -136,7 +140,7 @@ class TreeStateTest {
 
     @Test
     fun `processes committed files in batches and advances only after the last batch`() {
-        val root = repository()
+        val root = repository(temporary)
         val start = readHead(root)!!
         val entered = FileTime.from(Instant.now())
         repeat(45) { root.resolve("src/Many$it.kt").writeText("class Many$it\n") }
@@ -155,7 +159,7 @@ class TreeStateTest {
 
     @Test
     fun `an initially dirty file counts as changed if its timestamp moves forward or backward`() {
-        val root = repository()
+        val root = repository(temporary)
         val kept = root.resolve("src/Kept.kt")
         kept.writeText("class Changed\n")
         root.resolve("src/New.kt").writeText("class New\n")
@@ -176,7 +180,7 @@ class TreeStateTest {
 
     @Test
     fun `tracks command edits to Android manifests like source edits and ignores other non-source files`() {
-        val root = repository()
+        val root = repository(temporary)
         val differed = readDiffering(root)!!
         val entered = FileTime.from(Instant.now())
         root.resolve("src/main").createDirectories()
@@ -192,7 +196,7 @@ class TreeStateTest {
 
     @Test
     fun `an initially clean file counts as changed regardless of its timestamp`() {
-        val root = repository()
+        val root = repository(temporary)
         val differed = readDiffering(root)!!
         val entered = FileTime.from(Instant.now())
         val copied = root.resolve("src/Copied.kt")
@@ -212,7 +216,7 @@ class TreeStateTest {
 
     @Test
     fun `the original content is unknown if the initial git status was unknown or the content was not saved`() {
-        val root = repository()
+        val root = repository(temporary)
         val entered = FileTime.from(Instant.now().minusSeconds(60))
         root.resolve("src/Kept.kt").writeText("class Changed\n")
         root.resolve("src/New.kt").writeText("class New\n")
@@ -232,12 +236,12 @@ class TreeStateTest {
 
     @Test
     fun `changes are unknown when git cannot read the directory`() {
-        assertThat(readDiffering(Files.createTempDirectory("not-a-repository"))).isNull()
+        assertThat(readDiffering(temporary.resolve("not-a-repository").createDirectories())).isNull()
     }
 
     @Test
     fun `kills the command and its child processes on timeout`() {
-        val pid = Files.createTempDirectory("started").resolve("pid")
+        val pid = temporary.resolve("started").createDirectories().resolve("pid")
 
         val printed = output(listOf("sh", "-c", "sleep 60 & echo ${'$'}! > '$pid'; wait"), emptyMap(), null, Duration.ofSeconds(2))
 
@@ -268,14 +272,17 @@ class TreeStateTest {
 
     @Test
     fun `returns output at command exit without waiting for the output stream to close`() {
-        val release = Files.createTempDirectory("held").resolve("release")
-        val command = listOf("sh", "-c", "(while [ ! -e '$release' ]; do sleep 0.05; done &); echo printed")
+        val held = temporary.resolve("held").createDirectories()
+        val release = held.resolve("release")
+        val pid = held.resolve("pid")
+        val command = listOf("sh", "-c", "(while [ ! -e '$release' ]; do sleep 0.05; done & echo ${'$'}! > '$pid'); echo printed")
 
         val printed =
             try {
                 assertTimeoutPreemptively(HELD_BOUND) { output(command, emptyMap(), null, HELD_LIMIT) }
             } finally {
                 release.writeText("")
+                await { ProcessHandle.of(pid.readText().trim().toLong()).map { !it.isAlive }.orElse(true) }
             }
 
         assertThat(printed?.decodeToString()).isEqualTo("printed\n")
@@ -283,20 +290,20 @@ class TreeStateTest {
 
     @Test
     fun `marks HEAD as unread rather than absent if git times out or fails to start`() {
-        val root = repository()
-        val unborn = Files.createTempDirectory("tree-state-unborn")
+        val root = repository(temporary.resolve("root"))
+        val unborn = temporary.resolve("tree-state-unborn").createDirectories()
         git(unborn, "init", "--quiet")
 
         val read = UNANSWERING.map { silent -> readHead(root, silentOn("rev-parse", silent)) }
 
         assertThat(read).containsExactly(UNREAD_HEAD, UNREAD_HEAD)
         assertThat(readHead(unborn)).isNull()
-        assertThat(readHead(Files.createTempDirectory("not-a-repository"))).isEqualTo(UNREAD_HEAD)
+        assertThat(readHead(temporary.resolve("not-a-repository").createDirectories())).isEqualTo(UNREAD_HEAD)
     }
 
     @Test
     fun `returns unknown changes since a known commit if git cannot read the reflog or a commit's files`() {
-        val root = repository()
+        val root = repository(temporary)
         val start = readHead(root)!!
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
         git(root, "commit", "--quiet", "-am", "second")
@@ -308,7 +315,7 @@ class TreeStateTest {
 
     @Test
     fun `returns no scan result if git cannot list commits whether or not the initial HEAD was known`() {
-        val root = repository()
+        val root = repository(temporary)
         val start = readHead(root)!!
         val entered = FileTime.from(Instant.now())
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
@@ -325,7 +332,7 @@ class TreeStateTest {
 
     @Test
     fun `finds commits since session start even if git could not read HEAD at the time`() {
-        val root = repository(BEGAN)
+        val root = repository(temporary, BEGAN)
         val start = readHead(root)!!
         val entered = FileTime.from(Instant.ofEpochSecond(BEGAN + 10, 500_000_000))
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
@@ -346,8 +353,8 @@ class TreeStateTest {
 
     @Test
     fun `reports lost commits if the reflog lacks the initial HEAD and finds later commits on rescan`() {
-        fun looked(entered: Long, vararg commits: Long): List<Any?> {
-            val root = repository(BEGAN)
+        fun looked(directory: Path, entered: Long, vararg commits: Long): List<Any?> {
+            val root = repository(directory, BEGAN)
             commits.forEachIndexed { index, at ->
                 root.resolve("src/Kept.kt").writeText("class Kept { val at = $index }\n")
                 gitAt(root, at, "commit", "--quiet", "-am", "next")
@@ -359,10 +366,11 @@ class TreeStateTest {
             return listOf(first.lost, first.changed.keys, first.commit == second.commit, second.lost, second.changed.keys)
         }
 
-        val before = looked(BEGAN - 5, BEGAN + 20)
-        val near = listOf(BEGAN + 19, BEGAN + 20, BEGAN + 21).map { looked(it, BEGAN + 20) }
-        val disordered = looked(BEGAN + 10, BEGAN + 20, BEGAN + 5)
-        val unrecorded = repository(BEGAN).also { gitAt(it, BEGAN + 50, "reflog", "expire", "--expire=all", "--all") }
+        val before = looked(temporary.resolve("before"), BEGAN - 5, BEGAN + 20)
+        val near = listOf(BEGAN + 19, BEGAN + 20, BEGAN + 21).map { looked(temporary.resolve("near$it"), it, BEGAN + 20) }
+        val disordered = looked(temporary.resolve("disordered"), BEGAN + 10, BEGAN + 20, BEGAN + 5)
+        val unrecorded =
+            repository(temporary.resolve("unrecorded"), BEGAN).also { gitAt(it, BEGAN + 50, "reflog", "expire", "--expire=all", "--all") }
         val none = readSurvey(unrecorded, UNREAD_HEAD, FileTime.from(Instant.ofEpochSecond(BEGAN + 10)), null, emptyMap())!!
 
         (near + listOf(before, disordered)).forEach {
@@ -373,7 +381,7 @@ class TreeStateTest {
 
     @Test
     fun `keeps an unread HEAD marked unread when the checkout still has no commits`() {
-        val unborn = Files.createTempDirectory("tree-state-unborn")
+        val unborn = temporary.resolve("tree-state-unborn").createDirectories()
         git(unborn, "init", "--quiet")
 
         val look = readSurvey(unborn, UNREAD_HEAD, FileTime.from(Instant.now()), null, emptyMap())!!
@@ -383,7 +391,7 @@ class TreeStateTest {
 
     @Test
     fun `returns unknown contents if git cannot verify which files are missing from the commit`() {
-        val root = repository()
+        val root = repository(temporary)
 
         val read = UNANSWERING.map { readCommitted(root, "HEAD", listOf("src/Kept.kt", "src/Missing.kt"), silentOn("ls-tree", it)) }
 
@@ -393,7 +401,7 @@ class TreeStateTest {
 
     @Test
     fun `lists commits since a known commit oldest first with their changed files`() {
-        val root = repository()
+        val root = repository(temporary)
         val start = readHead(root)!!
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
         git(root, "commit", "--quiet", "-am", "second")
@@ -413,7 +421,7 @@ class TreeStateTest {
 
     @Test
     fun `returns no commits if the starting commit is missing from the reflog`() {
-        val root = repository()
+        val root = repository(temporary)
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
         git(root, "commit", "--quiet", "-am", "second")
 
@@ -422,7 +430,7 @@ class TreeStateTest {
 
     @Test
     fun `finds a local commit no matter how often HEAD has moved since`() {
-        val root = repository()
+        val root = repository(temporary)
         val start = readHead(root)!!
         root.resolve("src/Kept.kt").writeText("class Changed\n")
         git(root, "commit", "--quiet", "-am", "second")
@@ -433,7 +441,7 @@ class TreeStateTest {
 
     @Test
     fun `switching branches does not count as a local commit`() {
-        val root = repository()
+        val root = repository(temporary)
         val start = readHead(root)!!
         git(root, "checkout", "--quiet", "-b", "other")
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
@@ -448,8 +456,8 @@ class TreeStateTest {
 
     @Test
     fun `detects a conflicted merge until it ends, including in linked worktrees`() {
-        val main = repository()
-        val root = Files.createTempDirectory("linked").resolve("worktree")
+        val main = repository(temporary.resolve("main"))
+        val root = temporary.resolve("linked").createDirectories().resolve("worktree")
         git(main, "worktree", "add", "--quiet", "-b", "here", root.toString())
         git(main, "checkout", "--quiet", "-b", "other")
         main.resolve("src/Kept.kt").writeText("class Kept { val other = 1 }\n")
@@ -468,8 +476,8 @@ class TreeStateTest {
 
     @Test
     fun `detects git rewrites by the index lock even in linked worktrees`() {
-        val main = repository()
-        val root = Files.createTempDirectory("linked").resolve("worktree")
+        val main = repository(temporary.resolve("main"))
+        val root = temporary.resolve("linked").createDirectories().resolve("worktree")
         git(main, "worktree", "add", "--quiet", "-b", "here", root.toString())
         val lock = main.resolve(".git/worktrees/worktree/index.lock")
         assertThat(rewriting(root)).isFalse()
@@ -486,8 +494,8 @@ class TreeStateTest {
 
     @Test
     fun `includes committed and uncommitted changes since branching off the default branch`() {
-        val origin = repository()
-        val root = Files.createTempDirectory("clone")
+        val origin = repository(temporary.resolve("origin"))
+        val root = temporary.resolve("clone").createDirectories()
         git(root, "clone", "--quiet", origin.toString(), ".")
         git(root, "checkout", "--quiet", "-b", "feature")
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
@@ -502,19 +510,19 @@ class TreeStateTest {
 
     @Test
     fun `returns no branch changes when origin has no default branch`() {
-        val root = repository()
+        val root = repository(temporary)
 
         assertThat(readBranchChanges(root, readTreeState(root)!!)).isNull()
     }
 
     @Test
     fun `a directory outside a repository has no tree state`() {
-        assertThat(readTreeState(Files.createTempDirectory("not-a-repository"))).isNull()
+        assertThat(readTreeState(temporary.resolve("not-a-repository").createDirectories())).isNull()
     }
 
     @Test
     fun `finds the git directory directly or via a linked worktree file and returns none if both are absent`() {
-        val base = Files.createTempDirectory("git-directory").toRealPath()
+        val base = temporary.resolve("git-directory").createDirectories().toRealPath()
         val main = base.resolve("main").also { it.resolve(".git").createDirectories() }
         val linked = base.resolve("linked").createDirectories().also { it.resolve(".git").writeText("gitdir: ../main/.git/worktrees/linked\n") }
         val bare = base.resolve("bare").createDirectories()

@@ -484,6 +484,6 @@ class CompiledCopyTest {
             }
 
         assertThat(told).contains("8 probedOwn is read from source, marked false, with 1 parameters")
-        assertThat(held(made)).isEmpty()
+        assertThat(held(temporary, made)).isEmpty()
     }
 }

@@ -21,6 +21,8 @@ import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.workspace.Routed
 import com.toasttab.entangler.workspace.SyncRunner
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -35,8 +37,10 @@ private const val SEED = 7L
 private const val EVERY = 2
 private const val APP = """{"path":":app","read":"bb","plugins":["java"]}"""
 
-class DrawnSyncTest {
-    private val places = Places()
+class DrawnSyncTest(
+    @TempDir temporary: Path
+) {
+    private val places = Places(temporary)
     private val build = places.build
     private val out = places.out
     private val output = places.base.resolve("printed")

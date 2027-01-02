@@ -18,11 +18,12 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.GIT
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.writeText
 import com.toasttab.entangler.workspace.git as gitSays
 
@@ -36,11 +37,12 @@ private fun differs(main: String): String =
     "entangler on main ($main) differs from this installation (aaaaaaa). To update, run: $LAUNCHER update"
 
 private class Repository(
+    directory: Path,
     var main: String?
 ) {
     var lookups = 0
     var now: Instant = Instant.EPOCH + Duration.ofHours(10)
-    val cache: Path = Files.createTempDirectory("updates").resolve("var/update.json")
+    val cache: Path = directory.resolve("updates").createDirectories().resolve("var/update.json")
 
     fun updates(stamp: String?): Updates =
         Updates(stamp, cache, LAUNCHER, { now }) {
@@ -50,9 +52,12 @@ private class Repository(
 }
 
 class UpdatesTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `stays silent when main matches the installed commit`() {
-        val updates = Repository(INSTALLED).updates(INSTALLED)
+        val updates = Repository(temporary, INSTALLED).updates(INSTALLED)
 
         updates.refresh()
 
@@ -61,7 +66,7 @@ class UpdatesTest {
 
     @Test
     fun `reports both commits when main differs from the installed commit`() {
-        val updates = Repository(NEWER).updates("$INSTALLED\n")
+        val updates = Repository(temporary, NEWER).updates("$INSTALLED\n")
 
         updates.refresh()
 
@@ -70,7 +75,7 @@ class UpdatesTest {
 
     @Test
     fun `checks main again after an hour`() {
-        val repository = Repository(NEWER)
+        val repository = Repository(temporary, NEWER)
         val updates = repository.updates(INSTALLED)
         updates.refresh()
         repository.now += HOUR - Duration.ofMillis(1)
@@ -87,7 +92,7 @@ class UpdatesTest {
 
     @Test
     fun `failed lookups keep the last result and retry in an hour`() {
-        val repository = Repository(NEWER)
+        val repository = Repository(temporary, NEWER)
         val updates = repository.updates(INSTALLED)
         updates.refresh()
         repository.main = null
@@ -102,7 +107,7 @@ class UpdatesTest {
 
     @Test
     fun `workers on the same build reuse the saved lookup result`() {
-        val repository = Repository(NEWER)
+        val repository = Repository(temporary, NEWER)
         repository.updates(INSTALLED).refresh()
 
         val restarted = repository.updates(INSTALLED)
@@ -114,7 +119,7 @@ class UpdatesTest {
 
     @Test
     fun `a new build drops the old result and checks main right away`() {
-        val repository = Repository(NEWER)
+        val repository = Repository(temporary, NEWER)
         repository.updates(INSTALLED).refresh()
         repository.main = null
 
@@ -128,7 +133,7 @@ class UpdatesTest {
 
     @Test
     fun `skips the lookup for a build without a commit`() {
-        val repository = Repository(NEWER)
+        val repository = Repository(temporary, NEWER)
 
         for (stamp in listOf(null, "", "HEAD")) {
             val updates = repository.updates(stamp)
@@ -141,7 +146,7 @@ class UpdatesTest {
 
     @Test
     fun `ignores lookup results that aren't commits`() {
-        val updates = Repository("fatal: could not read from remote repository").updates(INSTALLED)
+        val updates = Repository(temporary, "fatal: could not read from remote repository").updates(INSTALLED)
 
         updates.refresh()
 
@@ -150,7 +155,7 @@ class UpdatesTest {
 
     @Test
     fun `notifies each session once and again when main changes`() {
-        val repository = Repository(NEWER)
+        val repository = Repository(temporary, NEWER)
         val updates = repository.updates(INSTALLED)
         updates.refresh()
 
@@ -167,7 +172,7 @@ class UpdatesTest {
 
     @Test
     fun `reports an available update even if caching it for the next worker fails`() {
-        val inTheWay = Files.createTempFile("updates", ".txt")
+        val inTheWay = temporary.resolve("updates.txt").createFile()
         val updates = Updates(INSTALLED, inTheWay.resolve("update.json"), LAUNCHER, { Instant.EPOCH + HOUR }) { NEWER }
 
         updates.refresh()
@@ -177,7 +182,7 @@ class UpdatesTest {
 
     @Test
     fun `reads the main commit from origin and reports it as unknown without an origin`() {
-        val base = Files.createTempDirectory("origin").toRealPath()
+        val base = temporary.resolve("origin").createDirectories().toRealPath()
         val origin = base.resolve("origin").createDirectories()
         origin.resolve("README.md").writeText("tool\n")
         git(origin, listOf("init", "--quiet", "--initial-branch=main"))
@@ -192,7 +197,7 @@ class UpdatesTest {
 
     @Test
     fun `main's commit stays unknown if git times out or fails to start reading the checkout's ssh command`() {
-        val base = Files.createTempDirectory("updates-silent").toRealPath()
+        val base = temporary.resolve("updates-silent").createDirectories().toRealPath()
         val origin = base.resolve("origin").createDirectories()
         origin.resolve("README.md").writeText("tool\n")
         git(origin, listOf("init", "--quiet", "--initial-branch=main"))

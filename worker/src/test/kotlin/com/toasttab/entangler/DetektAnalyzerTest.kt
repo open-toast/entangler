@@ -26,7 +26,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.engine.Loaders
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -39,17 +39,15 @@ import kotlin.io.path.writeText
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle"}"""
 private const val SOURCE = "app/src/main/kotlin/A.kt"
 
-private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
-private val CLI = fetched.resolve("detekt-cli-2.0.0.jar").also { it.writeText("") }
 private const val RULE_JAR = "rules/build/libs/rules.jar"
 
-private fun app(configs: String, resolved: String = """"classpath": ["$CLI"]"""): String =
+private fun app(cli: Path, configs: String, resolved: String = """"classpath": ["$cli"]"""): String =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {"detekt": {"version": "2.0.0", "plugins": [], $resolved, "tasks": [
         {"name": "detekt", "typed": false, "checked": true, "configs": [$configs], "sources": [{"path": "app/src/main/kotlin"}]}
     ]}}}"""
 
-private fun scripts(source: String): String =
-    """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$CLI"], "tasks": [
+private fun scripts(cli: Path, source: String): String =
+    """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$cli"], "tasks": [
         {"name": "detekt", "typed": false, "checked": false, "configs": [], "sources": [$source],
          "includes": ["**/*.kt", "**/*.kts"], "excludes": ["**/*.draft.kts"]}
     ]}}}"""
@@ -57,15 +55,21 @@ private fun scripts(source: String): String =
 private const val NAMED = """{"path": "settings.gradle.kts"}"""
 private const val LISTED = """{"path": "settings.gradle.kts", "listed": true}"""
 
-class DetektAnalyzerTest {
+class DetektAnalyzerTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val fetched: Path = temporary.resolve("fetched").createDirectories().toRealPath()
+    private val cli = fetched.resolve("detekt-cli-2.0.0.jar").also { it.writeText("") }
+
     private fun plan(
+        name: String,
         configs: String,
         present: List<String>,
-        resolved: String = """"classpath": ["$CLI"]""",
+        resolved: String = """"classpath": ["$cli"]""",
         rootProject: String = ROOT_PROJECT,
         jars: Map<String, Boolean> = emptyMap(),
     ): Plan {
-        val engine = SyncedEngine(rootProject, app(configs, resolved))
+        val engine = SyncedEngine(temporary.resolve(name), rootProject, app(cli, configs, resolved))
         present.forEach { engine.synced.main.resolve(it).also { file -> file.parent.createDirectories() }.writeText("") }
         jars.forEach { (jar, whole) ->
             val built = jarOf(engine.synced.main.resolve(jar).also { it.parent.createDirectories() }, "a rule")
@@ -77,9 +81,9 @@ class DetektAnalyzerTest {
         return DetektAnalyzer(false, engine.host, tools).plan(engine.target(SOURCE, "class A\n"))
     }
 
-    private fun planned(rootProject: String, began: Instant, written: List<String>, files: List<String>): List<String> {
-        val synced = SyncedRepository()
-        synced.report(synced.main, rootProject, app(""), emptyMap())
+    private fun planned(name: String, rootProject: String, began: Instant, written: List<String>, files: List<String>): List<String> {
+        val synced = SyncedRepository(temporary.resolve(name))
+        synced.report(synced.main, rootProject, app(cli, ""), emptyMap())
         val host = hostOver(synced.home, synced.worktree, SyncedOnce(), syncing = { began })
         val analyzer = DetektAnalyzer(false, host, Loaders(DetektSettings::class.java))
         written.forEach { file -> synced.main.resolve(file).also { it.parent.createDirectories() }.writeText("") }
@@ -99,8 +103,8 @@ class DetektAnalyzerTest {
         val made = "tools/made.settings.gradle.kts"
         val proposed = "tools/proposed.settings.gradle.kts"
 
-        val before = planned(scripts(LISTED), Instant.now(), listOf(made), listOf(made, proposed))
-        val after = planned(scripts(LISTED), Instant.now() + Duration.ofDays(1), listOf(made), listOf(made, proposed))
+        val before = planned("before", scripts(cli, LISTED), Instant.now(), listOf(made), listOf(made, proposed))
+        val after = planned("after", scripts(cli, LISTED), Instant.now() + Duration.ofDays(1), listOf(made), listOf(made, proposed))
 
         assertThat(before).containsExactly(asked, absent).inOrder()
         assertThat(after).containsExactly("NotApplicable", absent).inOrder()
@@ -108,8 +112,8 @@ class DetektAnalyzerTest {
 
     @Test
     fun `a new script triggers a refresh of the task's file list and gets a verdict after sync`() {
-        val synced = SyncedRepository()
-        synced.report(synced.main, scripts(LISTED), app(""), emptyMap())
+        val synced = SyncedRepository(temporary.resolve("synced"))
+        synced.report(synced.main, scripts(cli, LISTED), app(cli, ""), emptyMap())
         val start = Instant.now()
         val ticks = AtomicLong()
         lateinit var wirings: Wirings
@@ -135,13 +139,13 @@ class DetektAnalyzerTest {
     @Test
     fun `an unmatched Kotlin file waits for a stale build to sync and is uncovered if the build is current`() {
         val stale = """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "sections": {"detekt": {"version": "2.0.0",
-            "plugins": [], "classpath": ["$CLI"], "tasks": [{"name": "detekt", "typed": false, "checked": true, "configs": [],
+            "plugins": [], "classpath": ["$cli"], "tasks": [{"name": "detekt", "typed": false, "checked": true, "configs": [],
             "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
         val plans = { host: Host, target: Target ->
             listOf(false, true).map { DetektAnalyzer(it, host, Loaders(DetektSettings::class.java)).plan(target) }
         }
-        val current = SyncedEngine(ROOT_PROJECT, app(""))
-        val engine = SyncedEngine(ROOT_PROJECT, stale, runner = SyncedOnce())
+        val current = SyncedEngine(temporary.resolve("current"), ROOT_PROJECT, app(cli, ""))
+        val engine = SyncedEngine(temporary.resolve("engine"), ROOT_PROJECT, stale, runner = SyncedOnce())
         engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
         val added = "app/src/suite/kotlin/A.kt"
         val read =
@@ -174,7 +178,8 @@ class DetektAnalyzerTest {
 
     @Test
     fun `a Kotlin file in a source set added since sync waits for the build to sync`() {
-        val engine = SyncedEngine(ROOT_PROJECT, app("").replace(""""script":""", """"sets": ["main"], "script":"""))
+        val engine =
+            SyncedEngine(temporary.resolve("engine"), ROOT_PROJECT, app(cli, "").replace(""""script":""", """"sets": ["main"], "script":"""))
         val added = "app/src/suite/kotlin/A.kt"
         val before = DetektAnalyzer(false, engine.host, Loaders(DetektSettings::class.java)).plan(engine.target(added, ""))
         engine.synced.main.resolve("app/src/suite/kotlin").createDirectories()
@@ -193,8 +198,8 @@ class DetektAnalyzerTest {
         val made = "tools/made.settings.gradle.kts"
         val others = listOf("tools/made.draft.kts", "tools/notes.md")
 
-        val named = planned(scripts(NAMED), Instant.now(), listOf(made), listOf(made))
-        val listed = planned(scripts(LISTED), Instant.now(), others, others)
+        val named = planned("named", scripts(cli, NAMED), Instant.now(), listOf(made), listOf(made))
+        val listed = planned("listed", scripts(cli, LISTED), Instant.now(), others, others)
 
         assertThat(named + listed).containsExactly("NotApplicable", "NotApplicable", "NotApplicable")
     }
@@ -203,30 +208,34 @@ class DetektAnalyzerTest {
     fun `if git cannot list builds, skips only Kotlin files with or without type resolution`() {
         val files = listOf("app/src/main/kotlin/A.kt", "build.gradle.kts", "README.md")
 
-        val plans = listOf(false, true).map { full -> unlisted(files) { DetektAnalyzer(full, it, Loaders(DetektSettings::class.java)) } }
+        val plans =
+            listOf(false, true).map { full ->
+                unlisted(temporary.resolve("full-$full"), files) { DetektAnalyzer(full, it, Loaders(DetektSettings::class.java)) }
+            }
 
         assertThat(plans.distinct()).containsExactly(listOf(UNLISTED, UNLISTED, "NotApplicable"))
     }
 
     @Test
     fun `uses detekt defaults when the task names no config`() {
-        assertThat(plan("", emptyList())).isInstanceOf(Plan.Run::class.java)
+        assertThat(plan("plan", "", emptyList())).isInstanceOf(Plan.Run::class.java)
     }
 
     @Test
     fun `runs the task with its specified configs`() {
         val both = listOf("config/detekt.yml", "config/more.yml")
 
-        assertThat(plan(""""config/detekt.yml", "config/more.yml"""", both)).isInstanceOf(Plan.Run::class.java)
+        assertThat(plan("plan", """"config/detekt.yml", "config/more.yml"""", both)).isInstanceOf(Plan.Run::class.java)
     }
 
     @Test
     fun `runs detekt from build-resolved jars and rules from worktree builds or Gradle downloads`() {
-        val resolved = """"classpath": ["$CLI"], "pluginClasspath": ["$RULE_JAR", "$CLI"]"""
+        val resolved = """"classpath": ["$cli"], "pluginClasspath": ["$RULE_JAR", "$cli"]"""
 
-        val built = plan("", emptyList(), resolved, jars = mapOf(RULE_JAR to true))
-        val unbuilt = plan("", emptyList(), resolved) as Plan.Skip
-        val named = plan("", emptyList(), resolved, ROOT_PROJECT.replace("{", """{"builders": {"$RULE_JAR": ":rules:jar"}, """)) as Plan.Skip
+        val built = plan("built", "", emptyList(), resolved, jars = mapOf(RULE_JAR to true))
+        val unbuilt = plan("unbuilt", "", emptyList(), resolved) as Plan.Skip
+        val named =
+            plan("named", "", emptyList(), resolved, ROOT_PROJECT.replace("{", """{"builders": {"$RULE_JAR": ":rules:jar"}, """)) as Plan.Skip
 
         assertThat(built).isInstanceOf(Plan.Run::class.java)
         assertThat(unbuilt.reason).isEqualTo("no worktree has built $RULE_JAR (the sync named no task that builds it)")
@@ -239,8 +248,8 @@ class DetektAnalyzerTest {
     fun `skips detekt and names the incomplete locally built jar for detekt or its rules`() {
         val partial = mapOf(RULE_JAR to false)
 
-        val rules = plan("", emptyList(), """"classpath": ["$CLI"], "pluginClasspath": ["$RULE_JAR"]""", jars = partial) as Plan.Skip
-        val tool = plan("", emptyList(), """"classpath": ["$CLI", "$RULE_JAR"]""", jars = partial) as Plan.Skip
+        val rules = plan("rules", "", emptyList(), """"classpath": ["$cli"], "pluginClasspath": ["$RULE_JAR"]""", jars = partial) as Plan.Skip
+        val tool = plan("tool", "", emptyList(), """"classpath": ["$cli", "$RULE_JAR"]""", jars = partial) as Plan.Skip
 
         assertThat(rules.reason).isEqualTo("$RULE_JAR is not a whole jar, as while its build writes it: check the file again once it is built")
         assertThat(rules.reason).isEqualTo(tool.reason)
@@ -250,10 +259,10 @@ class DetektAnalyzerTest {
     fun `explains why detekt was skipped if a resolved jar is missing or Gradle resolved none`() {
         val gone = fetched.resolve("gone.jar")
 
-        val missing = plan("", emptyList(), """"classpath": ["$CLI", "$gone"]""") as Plan.Skip
-        val rules = plan("", emptyList(), """"classpath": ["$CLI"], "pluginClasspath": ["$gone"]""") as Plan.Skip
-        val unable = plan("", emptyList(), """"unable": "Could not find dev.detekt:detekt-cli:2.0.0."""") as Plan.Skip
-        val unreported = plan("", emptyList(), """"classpath": []""") as Plan.Skip
+        val missing = plan("missing", "", emptyList(), """"classpath": ["$cli", "$gone"]""") as Plan.Skip
+        val rules = plan("rules", "", emptyList(), """"classpath": ["$cli"], "pluginClasspath": ["$gone"]""") as Plan.Skip
+        val unable = plan("unable", "", emptyList(), """"unable": "Could not find dev.detekt:detekt-cli:2.0.0."""") as Plan.Skip
+        val unreported = plan("unreported", "", emptyList(), """"classpath": []""") as Plan.Skip
 
         assertThat(missing.reason).isEqualTo("$gone is gone, a jar of detekt: sync again")
         assertThat(rules.reason).isEqualTo("$gone is gone, a jar of detekt's rules: sync again")
@@ -263,7 +272,7 @@ class DetektAnalyzerTest {
 
     @Test
     fun `skips the task if any specified config is missing`() {
-        val skipped = plan(""""config/detekt.yml", "config/more.yml"""", listOf("config/detekt.yml")) as Plan.Skip
+        val skipped = plan("plan", """"config/detekt.yml", "config/more.yml"""", listOf("config/detekt.yml")) as Plan.Skip
 
         assertThat(skipped.reason).endsWith("config/more.yml is gone, a config of detekt")
     }

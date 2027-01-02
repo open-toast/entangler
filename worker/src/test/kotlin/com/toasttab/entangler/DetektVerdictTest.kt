@@ -46,6 +46,7 @@ import com.toasttab.entangler.engine.WALKED
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -66,9 +67,6 @@ private const val SOURCE = "app/src/main/kotlin/app/A.kt"
 private const val CONTENT = "package app\n\nfun two(): Int = lib.Api.two()\n"
 private const val REBUILDING = "a build was rewriting the classes this file compiles against: check again once the build has ended"
 private const val FIXTURES_TASK = ":app:compileDebugTestFixturesKotlin"
-
-private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
-private val CLI = fetched.resolve("detekt-cli-2.0.0.jar").also { it.writeText("") }
 
 private const val TYPED_APP =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle",
@@ -132,7 +130,7 @@ private const val JARRED_APP =
 
 private val FLAVORED = listOf("HarborAudit", "HarborDebug", "HarborRelease", "MeadowAudit", "MeadowDebug", "MeadowRelease")
 
-private fun flavored(checked: List<String>): String {
+private fun flavored(cli: Path, checked: List<String>): String {
     val tasks = { named: (String) -> String -> FLAVORED.joinToString(", ", transform = named) }
     val detekt = { variant: String ->
         """{"name": "detekt$variant", "typed": true, "checked": ${variant in checked}, "compile": "compile${variant}Kotlin",
@@ -142,7 +140,7 @@ private fun flavored(checked: List<String>): String {
         "compiles": [${tasks { "\"compile${it}Kotlin\"" }}],
         "sources": {${tasks { "\"compile${it}Kotlin\": [\"app/src/main/kotlin\"]" }}},
         "classpaths": {${tasks { "\"compile${it}Kotlin\": [\"${resourceClass(it)}\"]" }}},
-        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$CLI"], "tasks": [
+        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$cli"], "tasks": [
             {"name": "detekt", "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}, ${tasks(detekt)}
         ]}}}"""
 }
@@ -215,8 +213,8 @@ private const val HELD_FOR_FIXTURES =
         "first at 5:1 Return type mismatch: expected 'Int'. Check again once they are compiled."
 private const val ERRORS_BESIDE = "2 compiler errors, first at 5:1 Return type mismatch: expected 'Int'.; 9:18 Unresolved reference 'Api'."
 
-private fun fixtured(against: String = "", compiler: String = "", generates: String = ""): TypedDetekt =
-    TypedDetekt(FIXTURED_APP.format(CLI, against, compiler, generates))
+private fun fixtured(directory: Path, cli: Path, against: String = "", compiler: String = "", generates: String = ""): TypedDetekt =
+    TypedDetekt(directory, FIXTURED_APP.format(cli, against, compiler, generates))
 
 private fun ModuleClasspath.release(entries: List<Path>): ModuleClasspath =
     of("release", entries, ClassListing.of(entries, LONG_AFTER)).copy(task = "compileReleaseKotlin", inputs = sources)
@@ -228,9 +226,10 @@ private fun erring(vararg errors: CompileError): ToolReply =
     ToolReply(ToolOutcome.TOLD, null, emptyList(), errors.toList(), null, true)
 
 private class TypedDetekt(
-    app: String = TYPED_APP.format(CLI)
+    directory: Path,
+    app: String,
 ) {
-    val engine = SyncedEngine(ROOT_PROJECT, app)
+    val engine = SyncedEngine(directory, ROOT_PROJECT, app)
     val root: Path = engine.synced.main
     val classes: Path = root.resolve("app/build/classes").createDirectories()
     var compiled: ModuleClasspath =
@@ -244,6 +243,8 @@ private class TypedDetekt(
     val build = SteeredBuild(engine.host.build).also { it.usual = compiled }
     val tools = ScriptedTools<DetektSettings>(kept = 2)
     val analyzer = DetektAnalyzer(true, SteeredHost(engine.host, build, tools), tools)
+
+    constructor(directory: Path, cli: Path) : this(directory, TYPED_APP.format(cli))
 
     fun onlyForDebug() {
         classes.resolve("lib").createDirectories().resolve("Api.class").writeText("")
@@ -320,11 +321,16 @@ private class TypedDetekt(
     }
 }
 
-class DetektVerdictTest {
+class DetektVerdictTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val fetched: Path = temporary.resolve("fetched").createDirectories().toRealPath()
+    private val cli = fetched.resolve("detekt-cli-2.0.0.jar").also { it.writeText("") }
+
     @Test
     fun `skips analysis and reports a rebuild if classes changed less than 2 s before listing`() {
         val began = Instant.now()
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         compiledPackage(detekt.classes)
         val listed = Instant.now()
         detekt.build.usual = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), listed))
@@ -346,7 +352,7 @@ class DetektVerdictTest {
 
     @Test
     fun `refreshes a listing taken too soon after a class change and analyzes once classes settle`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         compiledPackage(detekt.classes)
         val settled = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), LONG_AFTER))
         detekt.build.usual = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), Instant.now()))
@@ -361,7 +367,7 @@ class DetektVerdictTest {
 
     @Test
     fun `refreshes a listing taken too soon after a class change before compiling another variant`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val other = detekt.root.resolve("app/build/release").createDirectories()
         val release = { listed: Instant ->
@@ -381,7 +387,7 @@ class DetektVerdictTest {
 
     @Test
     fun `skips analysis if even another variant's classes changed less than 2 s before listing`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val other = detekt.root.resolve("app/build/release").createDirectories()
         val release = detekt.compiled.of("release", listOf(other), ClassListing.of(listOf(other), Instant.now()))
@@ -398,7 +404,7 @@ class DetektVerdictTest {
 
     @Test
     fun `suggests rechecking after the build finishes if the tool fails after a classpath rewrite`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = {
             detekt.build.usual = detekt.compiled.copy(stamp = "second")
             error("a class changed while it was read")
@@ -418,7 +424,7 @@ class DetektVerdictTest {
 
     @Test
     fun `suggests rechecking if the tool fails after a build deletes classes on the classpath`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = {
             detekt.classes.deleteExisting()
             error("a class is gone")
@@ -433,7 +439,7 @@ class DetektVerdictTest {
 
     @Test
     fun `requests a resync as replanning would if the tool fails after the module build script changes`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = {
             detekt.root.resolve("app/build.gradle").writeText("// changed\n")
             error("a class is gone")
@@ -452,7 +458,7 @@ class DetektVerdictTest {
 
     @Test
     fun `suggests rechecking if the tool fails after the lint model disappears`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = {
             detekt.build.usual = null
             error("the model is gone")
@@ -466,8 +472,8 @@ class DetektVerdictTest {
     @Test
     fun `requests a recheck if a build deletes, rewrites or adds a class during a successful detekt run`() {
         val verdicts =
-            RECOMPILES.map { recompile ->
-                val detekt = TypedDetekt()
+            RECOMPILES.mapIndexed { index, recompile ->
+                val detekt = TypedDetekt(temporary.resolve("detekt$index"), cli)
                 val nested = compiledPackage(detekt.classes)
                 detekt.read()
                 detekt.tools.reply = {
@@ -486,7 +492,7 @@ class DetektVerdictTest {
 
     @Test
     fun `requests a recheck if a build recompiles another applicable variant during analysis`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val release = detekt.root.resolve("app/build/release")
         val nested = compiledPackage(release)
@@ -507,7 +513,7 @@ class DetektVerdictTest {
 
     @Test
     fun `requests a recheck if the compiler fails on a class deleted mid-run`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = {
             detekt.classes.deleteExisting()
             throw AssertionError("the diagnostic collector was interrupted")
@@ -521,7 +527,7 @@ class DetektVerdictTest {
 
     @Test
     fun `requests a recheck if the compiler fails on rebuilt classes from another applicable variant`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val release = detekt.root.resolve("app/build/release")
         val nested = compiledPackage(release)
@@ -542,7 +548,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports the compiler exception if the classpath has not changed since planning`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = { throw AssertionError("the diagnostic collector was interrupted") }
 
         val failure = assertThrows<AssertionError> { detekt.run() }
@@ -552,7 +558,7 @@ class DetektVerdictTest {
 
     @Test
     fun `fails with the tool's exception if the classpath has not changed since planning`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = { error("detekt broke") }
 
         val failure = assertThrows<IllegalStateException> { detekt.run() }
@@ -562,7 +568,7 @@ class DetektVerdictTest {
 
     @Test
     fun `suppresses compiler errors and requests a recheck if a build rewrites the classpath during analysis`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = {
             detekt.build.usual = detekt.compiled.copy(stamp = "second")
             erring(UNRESOLVED)
@@ -577,7 +583,7 @@ class DetektVerdictTest {
 
     @Test
     fun `on a stable classpath, compiler errors degrade the run and show first error locations and classpath`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = { erring(MISMATCH, UNRESOLVED, UNRESOLVED.copy(line = 9)) }
 
         val verdict = detekt.run()
@@ -597,7 +603,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports missing classes and their build task for names declared in an unbuilt source set`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val fixtures = detekt.root.resolve("app/src/testFixtures/kotlin")
         val shared = detekt.root.resolve("app/src/shared/kotlin")
         val other = detekt.root.resolve("app/src/other/kotlin")
@@ -630,7 +636,7 @@ class DetektVerdictTest {
 
     @Test
     fun `attributes errors to the file if they name nothing in an unbuilt source set`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val fixtures = detekt.root.resolve("app/src/testFixtures/kotlin")
         fixtures.resolve("app").createDirectories().resolve("Fixture.kt").writeText("package app\n\nclass Fixture\n")
         detekt.build.usual = detekt.compiled.copy(unbuilt = listOf(Unbuilt("app", "debug test fixtures", listOf(fixtures), FIXTURES_TASK, "")))
@@ -645,7 +651,7 @@ class DetektVerdictTest {
 
     @Test
     fun `skips an in-scope library name and flags the next unresolved name as possibly generated`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("app/src/main/kotlin")
         val set = Unbuilt("app", "debug unit tests", listOf(sources), ":app:compileDebugUnitTestKotlin", "", true)
         detekt.build.usual = detekt.compiled.copy(generates = set)
@@ -673,7 +679,7 @@ class DetektVerdictTest {
 
     @Test
     fun `a built source set with codegen flags the first name missing from source as possibly generated`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("app/src/main/kotlin")
         sources.resolve("app").createDirectories().resolve("Known.kt").writeText("package app\n\nclass Other\n")
         val set = Unbuilt("app", "debug unit tests", listOf(sources), ":app:compileDebugUnitTestKotlin", "", true)
@@ -711,7 +717,7 @@ class DetektVerdictTest {
 
     @Test
     fun `resolves a name from another source set by reading the source edited since compilation`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.fixtures()
         detekt.tools.reply =
             { request -> if (request.settings.beside.any { it.relPath == ORDERS }) told() else erring(UNINFERRED, ORDER, TOTAL) }
@@ -725,7 +731,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reads potentially stale declarations of used names before other referenced sources`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val fixtures = detekt.fixtures()
         val debug = detekt.root.resolve("app/src/debug/kotlin")
         val helpers = MAX_SOURCES_BESIDE + 6
@@ -749,7 +755,7 @@ class DetektVerdictTest {
 
     @Test
     fun `resolves other packages in an unbuilt source set and leaves only generated code unresolved`() {
-        val detekt = TypedDetekt(TYPED_APP.format(CLI).replace("app/src/main/kotlin", "app/src/behaviorTest/kotlin"))
+        val detekt = TypedDetekt(temporary, TYPED_APP.format(cli).replace("app/src/main/kotlin", "app/src/behaviorTest/kotlin"))
         val roots = detekt.root.resolve("app/src/behaviorTest/kotlin")
         roots.resolve("other").createDirectories().resolve("Drawers.kt").writeText("package other\n\nobject Drawers\n")
         val file = "app/src/behaviorTest/kotlin/suite/DrawerTest.kt"
@@ -780,7 +786,7 @@ class DetektVerdictTest {
 
     @Test
     fun `compiler errors list assumed source roots when sync found none for the source set`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val assumed = "The sources of app/src/suite are taken to be in its java and kotlin directories."
         detekt.build.usual = detekt.compiled.copy(assumed = assumed)
         detekt.tools.reply = { erring(CompileError(3, 14, "Unresolved reference 'Drawers'.", "UNRESOLVED_IMPORT")) }
@@ -793,7 +799,7 @@ class DetektVerdictTest {
 
     @Test
     fun `includes all other detekt task sources in rule checks and cache keys even when unreferenced`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
         val sibling = main.resolve("Sibling.kt").also { it.writeText("package app\n\nclass Sibling {\n    fun member() = 1\n}\n") }
         main.resolve(SOURCE.substringAfterLast('/')).writeText(CONTENT)
@@ -814,7 +820,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reads a test suite source only with files from the detekt task covering its directory`() {
-        val detekt = TypedDetekt(SUITE_APP.format(CLI))
+        val detekt = TypedDetekt(temporary, SUITE_APP.format(cli))
         val suite = "app/src/screenTest/kotlin/app"
         detekt.root.resolve(
             suite
@@ -831,7 +837,7 @@ class DetektVerdictTest {
 
     @Test
     fun `scans detekt sources once and reads each file once at turn end, then repeats the plans next turn`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val main = "app/src/main/kotlin/app"
         val directory = detekt.root.resolve(main).createDirectories()
         val files = (1..SET_FILES).map { "File$it.kt" }
@@ -854,7 +860,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reads no unchanged detekt sources at the next turn end and rereads only the changed file`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val main = "app/src/main/kotlin/app"
         val directory = detekt.root.resolve(main).createDirectories()
         val files = (1..LARGE_SET).map { "File$it.kt" }
@@ -882,7 +888,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports outrun if another file in the detekt task changes and replans with the new content`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val helper = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Helper.kt")
         helper.writeText("package app\n\nfun helper() = 1\n")
         val planned = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
@@ -908,7 +914,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports outrun when an input outside the detekt task changes after planning`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val debug = detekt.root.resolve("app/src/debug/kotlin")
         val helper = debug.resolve("app").createDirectories().resolve("Helper.kt")
         helper.writeText("package app\n\nfun helper() = 1\n")
@@ -931,7 +937,7 @@ class DetektVerdictTest {
 
     @Test
     fun `uses the updated file if another file in the same detekt task changes after planning`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val helper = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Helper.kt")
         helper.writeText("package app\n\nfun helper() = 1\n")
         val plans = AtomicInteger()
@@ -969,7 +975,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reads all 30 files referenced by the target as the detekt task does`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
         repeat(30) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
         val content = "package app\n\nfun checks() {\n${(0 until 30).joinToString("") { "    helper$it()\n" }}}\n"
@@ -984,7 +990,7 @@ class DetektVerdictTest {
 
     @Test
     fun `keeps post-compile edits in the cache key even when many other files changed later`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
         val files = (0 until 30).map { main.resolve("Helper$it.kt").also { file -> file.writeText("package app\n\nfun helper$it() = $it\n") } }
         files.forEachIndexed { index, file -> Files.setLastModifiedTime(file, FileTime.fromMillis(COMPILED + 1_000L * (index + 1))) }
@@ -999,7 +1005,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis and reports the declaring file's first error if reading it leaves the name unresolved`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val fixtures = detekt.fixtures()
         val gone = CompileError(3, 8, "Unresolved reference 'gone'.", "UNRESOLVED_IMPORT")
         detekt.tools.reply = { request -> if (request.path.endsWith(ORDERS)) erring(MISMATCH, gone) else erring(UNINFERRED, ORDER, TOTAL) }
@@ -1025,7 +1031,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis when a file newer than the resource class declares an unresolved resource`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val jar = detekt.root.resolve("app/build/r/release/R.jar").also { it.parent.createDirectories() }
         jar.writeText("")
         Files.setLastModifiedTime(jar, FileTime.fromMillis(COMPILED))
@@ -1053,7 +1059,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis and explains why source cannot resolve an import from a package with no compiled classes`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("lib/src/testFixtures/kotlin")
         sources.resolve("fresh/pages").createDirectories().resolve("Pages.kt").writeText("package fresh.pages\n\nfun page() = 1\n")
         val lib = Unbuilt("lib", "test fixtures", listOf(sources), ":lib:compileTestFixturesKotlin", "")
@@ -1080,7 +1086,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis if reading newer source in another module still leaves a member unresolved`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val api = sources.resolve("lib").createDirectories().resolve("Api.kt")
         api.writeText("package lib\n\nobject Api {\n    fun two() = 2\n\n    fun three() = 3\n}\n")
@@ -1103,7 +1109,7 @@ class DetektVerdictTest {
 
     @Test
     fun `a newer member declaration flags the stale jar and its task but omits other compilers' directories`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val api = sources.resolve("lib").createDirectories().resolve("Api.kt")
         api.writeText("package lib\n\nobject Api {\n    fun two() = 2\n\n    fun three() = 3\n}\n")
@@ -1135,7 +1141,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis and names the jar and rebuild task if the file compiles only against the stale jar`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val lib = detekt.changed()
         val jar = Held(detekt.root.resolve("lib/build/libs/lib.jar"), COMPILED, ":lib:jar")
         detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, COMPILED, detekt.root, held = listOf(jar))))
@@ -1158,7 +1164,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports the compile task or just the newer source if only the compiled classes work`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val lib = detekt.changed()
         val debug = detekt.root.resolve("app/src/debug/kotlin")
         val beside = "app/src/debug/kotlin/app/Beside.kt"
@@ -1188,7 +1194,7 @@ class DetektVerdictTest {
 
     @Test
     fun `accepts a file that compiles against newer classes even if the corresponding source causes errors`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val lib = detekt.changed()
         detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, Long.MAX_VALUE, detekt.root)))
         detekt.build.differing = listOf(CHANGED)
@@ -1204,7 +1210,7 @@ class DetektVerdictTest {
 
     @Test
     fun `above the source limit, hides all stale classes and reads only referenced sources`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.outrun(OUTRUN)
         detekt.tools.reply = { told() }
 
@@ -1219,7 +1225,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reads only planned files and skips declaration lookups when all names resolve`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.outrun(OUTRUN)
         detekt.tools.reply = { told() }
         val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, "package app\n\nfun two(): Long = 2\n")) as Plan.Run
@@ -1236,7 +1242,7 @@ class DetektVerdictTest {
 
     @Test
     fun `hides no classes when all newer sources fit within the limit`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.outrun(MAX_SOURCES_BESIDE)
         detekt.tools.reply = { told() }
 
@@ -1250,7 +1256,7 @@ class DetektVerdictTest {
 
     @Test
     fun `loads the source for a hidden class used through an inferred type`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.outrun(OUTRUN)
         val kept =
             CompileError(
@@ -1271,7 +1277,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis and withholds compiler errors while classes are hidden`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val lib = detekt.outrun(OUTRUN)
         detekt.tools.reply = { erring(MISMATCH) }
 
@@ -1291,7 +1297,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis without calling the tool if reachable newer sources exceed the limit`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.outrun(OUTRUN)
         detekt.tools.reply = { told() }
         val content = "package app\n\nfun all() = listOf(${(0 until OUTRUN).joinToString { "lib.Api$it" }})\n"
@@ -1310,7 +1316,7 @@ class DetektVerdictTest {
 
     @Test
     fun `with classes hidden, reads transitive sources and skips extra lookups on the next run`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.outrun(OUTRUN)
         val directory = detekt.root.resolve(OUTRUN_IN)
         directory.resolve("Api3.kt").writeText("package lib\n\nobject Api3 : Api9Base() {\n    fun two(): Long = 2\n}\n")
@@ -1344,7 +1350,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis until a stale Java dependency is rebuilt even if the file compiles`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("app/src/testFixtures/java")
         val file = "app/src/testFixtures/java/fixtures/Legacy.java"
         val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
@@ -1378,7 +1384,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports the stale jar and its task instead of the compiler task for a newer Java class`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val file = "lib/src/main/java/lib/Legacy.java"
         detekt.root.resolve(file).also { it.parent.createDirectories() }.writeText("package lib;\n\npublic class Legacy {\n}\n")
         val held =
@@ -1404,7 +1410,7 @@ class DetektVerdictTest {
 
     @Test
     fun `replans a file blocked on a Java class once its jar is rebuilt`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val file = "lib/src/main/java/lib/Legacy.java"
         detekt.root.resolve(file).also { it.parent.createDirectories() }.writeText("package lib;\n\npublic class Legacy {\n}\n")
         val lib = detekt.lib.copy(sources = listOf(detekt.root.resolve("lib/src/main/java")))
@@ -1426,7 +1432,7 @@ class DetektVerdictTest {
 
     @Test
     fun `an older jar is current if it matches freshly compiled Java bytecode or is a resource class jar`() {
-        val detekt = TypedDetekt(JAVA_APP.format(CLI))
+        val detekt = TypedDetekt(temporary, JAVA_APP.format(cli))
         val file = "app/src/testFixtures/java/fixtures/Legacy.java"
         val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
         legacy.writeText("package fixtures;\n\npublic class Legacy {\n}\n")
@@ -1479,7 +1485,7 @@ class DetektVerdictTest {
 
     @Test
     fun `a fresh Java class keeps its directory current even if another class is older`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val file = "lib/src/main/java/lib/Legacy.java"
         val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
         legacy.writeText("package lib;\n\npublic class Legacy {\n}\n")
@@ -1509,7 +1515,7 @@ class DetektVerdictTest {
 
     @Test
     fun `a nonempty directory missing a Java type stays stale even if another has a fresh copy`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val file = "lib/src/main/java/lib/Legacy.java"
         val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
         legacy.writeText("package lib;\n\npublic class Legacy {\n}\n")
@@ -1541,7 +1547,7 @@ class DetektVerdictTest {
 
     @Test
     fun `a stale Java class blocks only files that use it and reports when the producing task is unknown`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("lib/src/main/java")
         val file = "lib/src/main/java/lib/Legacy.java"
         detekt.root.resolve(file).also { it.parent.createDirectories() }.writeText("package lib;\n\npublic class Legacy {\n}\n")
@@ -1564,7 +1570,7 @@ class DetektVerdictTest {
 
     @Test
     fun `looks up a member in source newer than its module's classes even if only the member is named`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val deep = sources.resolve("lib/deep").createDirectories().resolve("Deep.kt")
         deep.writeText("package lib.deep\n\nclass Deep {\n    fun three() = 3\n}\n")
@@ -1601,7 +1607,7 @@ class DetektVerdictTest {
 
     @Test
     fun `uses another module's source if newer than its classes even when git reports no change`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val deep = sources.resolve("lib/deep").createDirectories().resolve("Deep.kt")
         deep.writeText("package lib.deep\n\nclass Deep {\n    fun three() = 3\n}\n")
@@ -1620,7 +1626,7 @@ class DetektVerdictTest {
 
     @Test
     fun `skips git changes as source when the module's classes are newer`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         sources.resolve("lib").createDirectories().resolve("Api.kt").writeText("package lib\n\nobject Api\n")
         val lib = Unbuilt("lib", "classes", listOf(sources), null, "")
@@ -1635,8 +1641,8 @@ class DetektVerdictTest {
 
     @Test
     fun `uses source if the other checkout's copy differs or is newer than the classes it built`() {
-        val detekt = TypedDetekt()
-        val lender = Files.createTempDirectory("lender").toRealPath()
+        val detekt = TypedDetekt(temporary, cli)
+        val lender = temporary.resolve("lender").createDirectories().toRealPath()
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val copies =
             listOf("Same", "Changed", "Later", "Alone").associateWith { name ->
@@ -1661,7 +1667,7 @@ class DetektVerdictTest {
 
     @Test
     fun `git changes alone do not trigger source reads for a module whose classes are off the classpath`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val api = "lib/src/main/kotlin/lib/Api.kt"
         detekt.root.resolve(api).also { it.parent.createDirectories() }.writeText("package lib\n\nobject Api\n")
         detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"))
@@ -1675,7 +1681,7 @@ class DetektVerdictTest {
 
     @Test
     fun `a clean result warns the agent once when class freshness cannot be verified`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val untimed = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
         val unread = "cannot tell whether the classes of kit are behind their sources, as no sync read what they are compiled from"
         detekt.build.usual = detekt.compiled.copy(uses = listOf("lib", "kit"), unsure = listOf(untimed, unread))
@@ -1691,7 +1697,7 @@ class DetektVerdictTest {
 
     @Test
     fun `returns compiler errors on request with a warning that class freshness is unknown`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val untimed = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
         detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), unsure = listOf(untimed))
         detekt.tools.reply = { erring(MISMATCH) }
@@ -1706,7 +1712,7 @@ class DetektVerdictTest {
 
     @Test
     fun `names the file skipped because too many files declare the unresolved name`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.fixtures()
         val debug = detekt.root.resolve("app/src/debug/kotlin")
         val declaring = MAX_SOURCES_BESIDE * 2
@@ -1728,7 +1734,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis without errors for a package added to the same source set since the last build`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val added = "app/src/main/kotlin/app/fresh/Fresh.kt"
         detekt.root.resolve(added).also { it.parent.createDirectories() }.writeText("package app.fresh\n\nclass Fresh\n")
         val main = Unbuilt("app", "debug classes", listOf(detekt.root.resolve("app/src/main/kotlin")), ":app:compileDebugKotlin", "")
@@ -1753,7 +1759,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers a file's own error until the stale classes it references are rebuilt`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.fixtures()
         detekt.tools.reply = { request -> if (request.path.endsWith(ORDERS)) told() else erring(ORDER, MISMATCH) }
 
@@ -1772,7 +1778,7 @@ class DetektVerdictTest {
 
     @Test
     fun `rules out generation for a name in another source set and reports the error after compilation`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.fixtures(Long.MAX_VALUE)
         detekt.tools.reply = { erring(ORDER) }
 
@@ -1785,7 +1791,7 @@ class DetektVerdictTest {
 
     @Test
     fun `treats a name as possibly generated if no source set on the classpath declares it`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.fixtures()
         detekt.tools.reply = { erring(CompileError(4, 5, "Unresolved reference 'DaggerOrders'.", "UNRESOLVED_REFERENCE")) }
 
@@ -1801,7 +1807,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports an unresolved name as usual when only a different source set generates code`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val tests = detekt.root.resolve("app/src/test/kotlin").createDirectories()
         val set = Unbuilt("app", "debug unit tests", listOf(tests), ":app:compileDebugUnitTestKotlin", "", true)
         detekt.build.usual = detekt.compiled.copy(generates = set)
@@ -1815,7 +1821,7 @@ class DetektVerdictTest {
 
     @Test
     fun `does not attribute compiler errors to the file if no lint model covers it`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.build.usual = detekt.compiled.copy(modeled = false)
         detekt.tools.reply = { erring(MISMATCH) }
 
@@ -1830,7 +1836,7 @@ class DetektVerdictTest {
 
     @Test
     fun `keeps parse errors without questioning whether the build will report them`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.build.usual = detekt.compiled.copy(modeled = false)
         detekt.tools.reply = { erring(CompileError(2, 1, "Expecting a top level declaration", CompileError.SYNTAX)) }
 
@@ -1843,7 +1849,7 @@ class DetektVerdictTest {
 
     @Test
     fun `keeps unresolved references and flags pending code generation as a possible cause`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.build.differing = listOf("app/src/main/proto/api.proto")
         detekt.tools.reply = { erring(UNRESOLVED, MISMATCH) }
 
@@ -1856,7 +1862,7 @@ class DetektVerdictTest {
 
     @Test
     fun `keeps compiler errors available on request and flags the missing unknown plugin as a possible cause`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply =
             { ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), listOf(MISMATCH), null, true, listOf(UNLOADED_ERRORS), UNLOADED) }
 
@@ -1871,7 +1877,7 @@ class DetektVerdictTest {
 
     @Test
     fun `missing plugins cast no doubt on syntax errors`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val syntax = CompileError(2, 1, "Expecting a top level declaration", CompileError.SYNTAX)
         detekt.tools.reply =
             { ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), listOf(syntax), null, true, listOf(UNLOADED_ERRORS), UNLOADED) }
@@ -1885,7 +1891,7 @@ class DetektVerdictTest {
 
     @Test
     fun `accepts a file that compiles without an unknown plugin and marks that plugin's errors unchecked`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.tools.reply = { ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), emptyList(), null, true, listOf(UNLOADED_ERRORS), UNLOADED) }
 
         val verdict = detekt.run()
@@ -1897,7 +1903,7 @@ class DetektVerdictTest {
 
     @Test
     fun `marks another variant missing an unknown plugin as unchecked and omits its errors from findings`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val doubted = ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), listOf(UNRESOLVED), null, true, listOf(UNLOADED_ERRORS), UNLOADED)
         detekt.tools.reply = { request -> if (request.settings.errorsOnly) doubted else told() }
@@ -1912,7 +1918,7 @@ class DetektVerdictTest {
 
     @Test
     fun `detekt flags compiler errors as uncertain when compile dependencies were missing from the start`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.classes.deleteExisting()
         detekt.read()
         detekt.tools.reply = { erring(MISMATCH) }
@@ -1930,9 +1936,9 @@ class DetektVerdictTest {
     fun `gives no verdict for either variant if bytecode overrides source and the tool returns UNSURE`() {
         val copied = "the compiler read app/SteppedKt, a compiled copy of app/Stepped.kt, in place of the file"
         val unsure = ToolReply(ToolOutcome.UNSURE, copied, emptyList(), emptyList(), null, false)
-        val usual = TypedDetekt()
+        val usual = TypedDetekt(temporary.resolve("usual"), cli)
         usual.tools.reply = { unsure }
-        val other = TypedDetekt()
+        val other = TypedDetekt(temporary.resolve("other"), cli)
         other.onlyForDebug()
         other.tools.reply = { request -> if (request.settings.errorsOnly) unsure else told() }
 
@@ -1946,7 +1952,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports skipped checks and the reason even when the file has no findings`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val copies = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"
         detekt.tools.reply =
             { ToolReply(ToolOutcome.TOLD, "the compiler is not known here", emptyList(), emptyList(), null, true, listOf(copies)) }
@@ -1960,7 +1966,7 @@ class DetektVerdictTest {
 
     @Test
     fun `skips compilation and marks the other variant unchecked when classpath entries are missing`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.build.variants = mapOf("release" to detekt.compiled.release(listOf(detekt.root.resolve("app/build/unbuilt"))))
         detekt.tools.reply = { request -> if (request.settings.errorsOnly) erring(UNRESOLVED) else told() }
@@ -1976,7 +1982,7 @@ class DetektVerdictTest {
 
     @Test
     fun `marks the other variant unchecked and names the build task for its first unbuilt source set`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val main = Unbuilt("app", "release classes", emptyList(), ":app:compileReleaseKotlin", "")
         detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(unbuilt = listOf(main)))
@@ -1990,7 +1996,7 @@ class DetektVerdictTest {
 
     @Test
     fun `marks the other variant unchecked when a module source is newer than its classes`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val written = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Later.kt")
         written.writeText("package app\n")
@@ -2005,7 +2011,7 @@ class DetektVerdictTest {
 
     @Test
     fun `checks the other variant if dependency classes are newer than all inputs regardless of local edits`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.build.differing = listOf(detekt.used())
         val lib = Built(detekt.lib, Long.MAX_VALUE, detekt.root, listOf(detekt.root.resolve("lib/src/main")))
@@ -2021,7 +2027,7 @@ class DetektVerdictTest {
 
     @Test
     fun `skips the other variant if even an unchanged source is newer than its dependency's classes`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val written = Files.getLastModifiedTime(detekt.root.resolve(detekt.used())).toMillis()
         val lib = Built(detekt.lib, written + 1, detekt.root, listOf(detekt.root.resolve("lib/src/main")), written)
@@ -2037,7 +2043,7 @@ class DetektVerdictTest {
 
     @Test
     fun `checks another variant even when its classpath has no classes from a module it uses`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(uses = listOf("lib"), built = emptyList()))
 
@@ -2050,7 +2056,7 @@ class DetektVerdictTest {
 
     @Test
     fun `skips the other variant if dependency inputs or build times are unknown`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val release = detekt.compiled.release(emptyList()).copy(uses = listOf("lib"))
         val untimed = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
@@ -2076,7 +2082,7 @@ class DetektVerdictTest {
 
     @Test
     fun `scans each class source directory once per turn end across files and repeated plans`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.used()
         detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
@@ -2097,7 +2103,7 @@ class DetektVerdictTest {
 
     @Test
     fun `rereads a module's classpath once per turn end across files that skip another variant`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Later.kt").writeText("package app\n")
         detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(compiled = 1))
@@ -2113,7 +2119,7 @@ class DetektVerdictTest {
 
     @Test
     fun `checks the other variant even if the file is newer than its module's classes`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.root.resolve(SOURCE).also { it.parent.createDirectories() }.writeText(CONTENT)
         detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(compiled = 1))
@@ -2126,7 +2132,7 @@ class DetektVerdictTest {
 
     @Test
     fun `skips variants from the lint model when sync read no classpath for the file's compile task`() {
-        val detekt = TypedDetekt(UNTASKED_APP.format(CLI))
+        val detekt = TypedDetekt(temporary, UNTASKED_APP.format(cli))
         detekt.build.usual = detekt.compiled.copy(task = null)
 
         val verdict = detekt.run()
@@ -2138,7 +2144,7 @@ class DetektVerdictTest {
     @Test
     fun `explains why other variants were skipped when sync could not read the compile classpath`() {
         val unread = """"sources": {"compileDebugKotlin": ["app/src/main/kotlin"]}, "unread": {"compileDebugKotlin": "the sync ran online"},"""
-        val detekt = TypedDetekt(UNTASKED_APP.format(CLI).replace(""""sections":""", """$unread "sections":"""))
+        val detekt = TypedDetekt(temporary, UNTASKED_APP.format(cli).replace(""""sections":""", """$unread "sections":"""))
         detekt.build.usual = detekt.compiled.copy(task = null)
 
         val verdict = detekt.run()
@@ -2149,7 +2155,7 @@ class DetektVerdictTest {
 
     @Test
     fun `retries when a compile jar disappears between classpath reads during a possible rebuild`() {
-        val detekt = TypedDetekt(JARRED_APP.format(CLI))
+        val detekt = TypedDetekt(temporary, JARRED_APP.format(cli))
         detekt.build.usual = null
         val jar = detekt.root.resolve(JAR).also { it.parent.createDirectories() }
         jar.writeText("")
@@ -2172,7 +2178,7 @@ class DetektVerdictTest {
 
     @Test
     fun `retries after Gradle finishes if a compile jar is missing during the build`() {
-        val detekt = TypedDetekt(JARRED_APP.format(CLI))
+        val detekt = TypedDetekt(temporary, JARRED_APP.format(cli))
         detekt.build.usual = null
         val target = detekt.engine.target(SOURCE, CONTENT)
         val lock = detekt.root.resolve(".gradle/buildOutputCleanup").createDirectories().resolve("buildOutputCleanup.lock")
@@ -2197,7 +2203,7 @@ class DetektVerdictTest {
 
     @Test
     fun `uses the compile classpath paired with the build's detekt task in a flavored module`() {
-        val detekt = TypedDetekt(flavored(listOf("HarborDebug", "MeadowDebug")))
+        val detekt = TypedDetekt(temporary, flavored(cli, listOf("HarborDebug", "MeadowDebug")))
         detekt.build.usual = null
         val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
         jar.writeText("")
@@ -2212,7 +2218,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports using the next built variant when the first detekt variant is unbuilt`() {
-        val detekt = TypedDetekt(flavored(FLAVORED))
+        val detekt = TypedDetekt(temporary, flavored(cli, FLAVORED))
         detekt.build.usual = null
         val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
         jar.writeText("")
@@ -2240,8 +2246,8 @@ class DetektVerdictTest {
 
     @Test
     fun `never substitutes another variant's classpath when sync missed the linked compile task's classpath`() {
-        val app = flavored(listOf("HarborDebug")).replace(""""compileHarborDebugKotlin": ["app/build/r/harborDebug/R.jar"], """, "")
-        val detekt = TypedDetekt(app)
+        val app = flavored(cli, listOf("HarborDebug")).replace(""""compileHarborDebugKotlin": ["app/build/r/harborDebug/R.jar"], """, "")
+        val detekt = TypedDetekt(temporary, app)
         detekt.build.usual = null
 
         val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT))
@@ -2251,7 +2257,7 @@ class DetektVerdictTest {
 
     @Test
     fun `classpath shows the selected compile task, entries and variant fallback for a flavored module`() {
-        val detekt = TypedDetekt(flavored(FLAVORED))
+        val detekt = TypedDetekt(temporary, flavored(cli, FLAVORED))
         detekt.build.usual = null
         val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
         jar.writeText("")
@@ -2272,8 +2278,8 @@ class DetektVerdictTest {
     @Test
     fun `reports unknown type resolution inputs when sync cannot match a detekt task to a compile task`() {
         val unknown = "no Kotlin compile task of the project compiles against what it resolves types against"
-        val app = flavored(listOf("HarborDebug")).replace(""""compile": "compileHarborDebugKotlin"""", """"unknown": "$unknown"""")
-        val detekt = TypedDetekt(app)
+        val app = flavored(cli, listOf("HarborDebug")).replace(""""compile": "compileHarborDebugKotlin"""", """"unknown": "$unknown"""")
+        val detekt = TypedDetekt(temporary, app)
         detekt.build.usual = null
         detekt.root.resolve(resourceClass("HarborAudit")).also { it.parent.createDirectories() }.writeText("")
 
@@ -2285,8 +2291,8 @@ class DetektVerdictTest {
     @Test
     fun `reports using the next built variant when the first detekt task has no known compile task`() {
         val unknown = "compileHarborAuditKotlin and compileHarborDebugKotlin all compile against what it resolves types against"
-        val app = flavored(FLAVORED).replace(""""compile": "compileHarborAuditKotlin"""", """"unknown": "$unknown"""")
-        val detekt = TypedDetekt(app)
+        val app = flavored(cli, FLAVORED).replace(""""compile": "compileHarborAuditKotlin"""", """"unknown": "$unknown"""")
+        val detekt = TypedDetekt(temporary, app)
         detekt.build.usual = null
         detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }.writeText("")
         detekt.still()
@@ -2300,7 +2306,7 @@ class DetektVerdictTest {
 
     @Test
     fun `names the skipped detekt task when checking another variant even on compiler errors`() {
-        val detekt = TypedDetekt(flavored(FLAVORED))
+        val detekt = TypedDetekt(temporary, flavored(cli, FLAVORED))
         detekt.build.usual = null
         detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }.writeText("")
         val stands =
@@ -2324,9 +2330,9 @@ class DetektVerdictTest {
 
     @Test
     fun `reports compile errors when another built variant's synced task lacks a referenced symbol`() {
-        val library = Files.createTempDirectory("library").toRealPath()
+        val library = temporary.resolve("library").createDirectories().toRealPath()
         library.resolve("lib").createDirectories().resolve("Api.class").writeText("")
-        val engine = SyncedEngine(ROOT_PROJECT, TASKED_APP.format(CLI, library))
+        val engine = SyncedEngine(temporary, ROOT_PROJECT, TASKED_APP.format(cli, library))
         val release = engine.synced.worktree.root.resolve("app/build/out/release")
         release.resolve("app").createDirectories().resolve("B.class").writeText("")
         val marker = release.resolve("META-INF").createDirectories().resolve("app.kotlin_module").also { it.writeText("") }
@@ -2347,7 +2353,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports another variant's errors as findings if the file compiles for the default variant`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         val finding = ToolFinding("MagicNumber", "This is a magic number.", SOURCE, 3, 30, "Error")
         detekt.tools.reply = { request -> if (request.settings.errorsOnly) erring(UNRESOLVED) else told(listOf(finding)) }
@@ -2366,7 +2372,7 @@ class DetektVerdictTest {
 
     @Test
     fun `omits another variant's errors if a build rewrites its classpath during analysis`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.tools.reply = { request ->
             if (request.settings.errorsOnly) {
@@ -2385,7 +2391,7 @@ class DetektVerdictTest {
 
     @Test
     fun `suggests rechecking if the tool fails on another variant after a build rewrites its classpath`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.tools.reply = { request ->
             if (request.settings.errorsOnly) {
@@ -2404,7 +2410,7 @@ class DetektVerdictTest {
 
     @Test
     fun `fails with the tool's exception if another variant's classpath has not changed since planning`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
         detekt.tools.reply = { request -> if (request.settings.errorsOnly) error("detekt broke") else told() }
 
@@ -2415,7 +2421,7 @@ class DetektVerdictTest {
 
     @Test
     fun `compiles only the default variant if the file uses no dependencies unique to it`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         detekt.onlyForDebug()
 
         val verdict = detekt.run("package app\n\nfun two(): Int = 2\n")
@@ -2428,9 +2434,9 @@ class DetektVerdictTest {
     fun `passes detekt the source compile task's classpath and the file's baseline entries`() {
         val plugin = fetched.resolve("parcelize.jar").also { it.writeText("") }
         val gone = fetched.resolve("gone.jar")
-        val compiling = { jar: Path -> TYPED_APP.format(CLI).replace(""""sources":""", COMPILING.format(jar) + """"sources":""") }
-        val detekt = TypedDetekt(compiling(plugin))
-        val lacking = TypedDetekt(compiling(gone))
+        val compiling = { jar: Path -> TYPED_APP.format(cli).replace(""""sources":""", COMPILING.format(jar) + """"sources":""") }
+        val detekt = TypedDetekt(temporary.resolve("detekt"), compiling(plugin))
+        val lacking = TypedDetekt(temporary.resolve("lacking"), compiling(gone))
         detekt.root.resolve("app/detekt-baseline.xml").writeText(BASELINE)
 
         val verdicts = listOf(detekt.run(), lacking.run())
@@ -2454,7 +2460,7 @@ class DetektVerdictTest {
 
     @Test
     fun `the analyzer counts, trims and releases compiler sessions created by the tool`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
 
         val before = detekt.analyzer.release(listOf("unused"))
         detekt.run()
@@ -2470,7 +2476,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports errors immediately when the changed fixture and file have compatible compile tasks`() {
-        val detekt = fixtured(""""app/build/generated/ksp/classes"""")
+        val detekt = fixtured(temporary, cli, """"app/build/generated/ksp/classes"""")
         detekt.changedFixtures()
         detekt.tools.reply = { apart(emptyList()) }
 
@@ -2510,12 +2516,12 @@ class DetektVerdictTest {
 
         val unlike =
             listOf(
-                held(fixtured(compiler = """"languageVersion": "2.1""""), true),
-                held(fixtured(compiler = """"unable": "no plugins""""), true),
-                held(fixtured(against = """"$library""""), true),
-                held(fixtured(generates = """"kaptDebugKotlin""""), true),
-                held(fixtured(), false),
-                held(TypedDetekt(), true),
+                held(fixtured(temporary.resolve("language"), cli, compiler = """"languageVersion": "2.1""""), true),
+                held(fixtured(temporary.resolve("unable"), cli, compiler = """"unable": "no plugins""""), true),
+                held(fixtured(temporary.resolve("against"), cli, against = """"$library""""), true),
+                held(fixtured(temporary.resolve("generates"), cli, generates = """"kaptDebugKotlin""""), true),
+                held(fixtured(temporary.resolve("friendless"), cli), false),
+                held(TypedDetekt(temporary.resolve("typed"), cli), true),
             )
 
         assertThat(unlike.distinct()).containsExactly(HELD_FOR_FIXTURES to emptyList<String>())
@@ -2523,8 +2529,8 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis if the file might use a changed fixture implicitly`() {
-        val held = { content: String, prepare: (TypedDetekt) -> Unit ->
-            val detekt = fixtured()
+        val held = { name: String, content: String, prepare: (TypedDetekt) -> Unit ->
+            val detekt = fixtured(temporary.resolve(name), cli)
             detekt.changedFixtures()
             prepare(detekt)
             detekt.tools.reply = { apart(emptyList()) }
@@ -2540,17 +2546,17 @@ class DetektVerdictTest {
 
         val unsure =
             listOf(
-                held(ORDERED) { it.root.resolve(ORDERS).writeText("$ORDERING\noperator fun OrderPage.not() = this\n") },
-                held("$ORDERED\nclass OrderPage\n") {},
-                held(ORDERED) {
+                held("operator", ORDERED) { it.root.resolve(ORDERS).writeText("$ORDERING\noperator fun OrderPage.not() = this\n") },
+                held("redeclared", "$ORDERED\nclass OrderPage\n") {},
+                held("generated", ORDERED) {
                     it.unchangedFixture(generated, "package app\n\nfun made() = OrderPage()\n")
                     withGenerated(it)
                 },
-                held(ORDERED) {
+                held("java", ORDERED) {
                     val java = sources(it).resolve("app/Late.java")
                     java.writeText("package app;\n\nclass Late {}\n")
                 },
-                held(ORDERED) { detekt ->
+                held("many", ORDERED) { detekt ->
                     repeat(MAX_SOURCES_BESIDE) {
                         detekt.unchangedFixture("$FIXTURES_SOURCES/app/Page$it.kt", "package app\n\nfun page$it() = OrderPage()\n")
                     }
@@ -2562,7 +2568,7 @@ class DetektVerdictTest {
 
     @Test
     fun `defers errors that the build might not reproduce`() {
-        val detekt = fixtured()
+        val detekt = fixtured(temporary, cli)
         detekt.changedFixtures()
         val redeclared = CompileError(3, 1, "Conflicting overloads: fun checks(): Unit", "CONFLICTING_OVERLOADS")
         val unloaded =
@@ -2588,7 +2594,7 @@ class DetektVerdictTest {
 
     @Test
     fun `loads source and hides classes for an unchanged fixture that uses a changed name`() {
-        val detekt = fixtured()
+        val detekt = fixtured(temporary, cli)
         detekt.changedFixtures()
         val carts = "$FIXTURES_SOURCES/app/Carts.kt"
         detekt.unchangedFixture(carts, "package app\n\nfun cart() = OrderPage()\n")
@@ -2608,8 +2614,8 @@ class DetektVerdictTest {
     @Test
     fun `allows an extra resource jar for fixtures unless a changed fixture uses R`() {
         val resources = """"app/build/R.jar""""
-        val note = { naming: String ->
-            val detekt = fixtured(resources)
+        val note = { name: String, naming: String ->
+            val detekt = fixtured(temporary.resolve(name), cli, resources)
             detekt.root.resolve("app/build").createDirectories().resolve("R.jar").writeText("")
             detekt.changedFixtures()
             detekt.root.resolve(ORDERS).writeText(ORDERING + naming)
@@ -2617,12 +2623,14 @@ class DetektVerdictTest {
             detekt.run(ORDERED).note
         }
 
-        assertThat(listOf(note(""), note("\nfun title() = R.string.title\n"))).containsExactly(ERRORS_BESIDE, HELD_FOR_FIXTURES).inOrder()
+        assertThat(listOf(note("plain", ""), note("titled", "\nfun title() = R.string.title\n")))
+            .containsExactly(ERRORS_BESIDE, HELD_FOR_FIXTURES)
+            .inOrder()
     }
 
     @Test
     fun `keeps the result from compiled classes if the extra source is no newer than the classes`() {
-        val detekt = TypedDetekt()
+        val detekt = TypedDetekt(temporary, cli)
         val beside = "app/src/debug/kotlin/app/Beside.kt"
         val read = detekt.root.resolve(beside).also { it.parent.createDirectories() }
         read.writeText("package app\n\nobject Beside\n")
@@ -2640,7 +2648,7 @@ class DetektVerdictTest {
 
     @Test
     fun `reports errors when the same compile task includes a changed file outside the detekt task`() {
-        val detekt = fixtured()
+        val detekt = fixtured(temporary, cli)
         val sources = detekt.root.resolve("app/src/debug/kotlin")
         val beside = "app/src/debug/kotlin/app/Beside.kt"
         detekt.root.resolve(beside).also { it.parent.createDirectories() }.writeText("package app\n\nfun beside(): Long = 2\n")

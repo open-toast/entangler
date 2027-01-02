@@ -18,7 +18,9 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Report
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private val LINES =
@@ -34,8 +36,10 @@ private val LINES =
     )
 private val LOG = LINES.joinToString("\n")
 
-class ReportTest {
-    private val log = Files.createTempDirectory("report").resolve("events.jsonl")
+class ReportTest(
+    @TempDir temporary: Path
+) {
+    private val log = temporary.resolve("report").createDirectories().resolve("events.jsonl")
 
     @Test
     fun `reports when the log has never been written`() {

@@ -24,7 +24,9 @@ import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.telling
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.InstantSource
@@ -53,14 +55,13 @@ private const val PARTED =
 private const val SCREEN_PATH = "src/main/kotlin/app/Screen.kt"
 private const val OUTSIDE = "COMPOSABLE_INVOCATION"
 
-private val base = Files.createTempDirectory("compose")
 private val stdlib = Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toString()
 private val runtime = Path.of(System.getProperty("entangler.composeRuntime"))
 private val compose = System.getProperty("entangler.composePlugin")
 private val widgets = listOf(DetektSource("src/main/kotlin/app/Widgets.kt", WIDGETS))
 private val frames = listOf(DetektSource("src/main/kotlin/app/Frames.kt", FRAMES))
 
-private fun compiled(name: String, vararg files: Pair<String, String>): Path {
+private fun compiled(base: Path, name: String, vararg files: Pair<String, String>): Path {
     val work = base.resolve("$name-src").createDirectories()
     val written = files.map { (file, content) -> work.resolve(file).also { it.writeText(content) } }
     val classes = base.resolve(name)
@@ -70,21 +71,27 @@ private fun compiled(name: String, vararg files: Pair<String, String>): Path {
     return classes
 }
 
-private val copies: Path by lazy { compiled("copies", "Widgets.kt" to WIDGETS, "Screen.kt" to SCREEN) }
-private val parts: Path by lazy { compiled("parts", "Frames.kt" to FRAMES, "Parted.kt" to PARTED) }
-private val copiesJar: Path by lazy {
-    val jar = base.resolve("copies.jar")
-    JarOutputStream(jar.outputStream()).use { zip ->
-        Files.walk(copies).use { files ->
-            files.filter { it.isRegularFile() }.forEach { file ->
-                zip.putNextEntry(JarEntry(copies.relativize(file).joinToString("/")))
-                zip.write(file.readBytes())
-                zip.closeEntry()
+private class CompiledCompose(
+    val base: Path
+) {
+    val copies: Path by lazy { compiled(base, "copies", "Widgets.kt" to WIDGETS, "Screen.kt" to SCREEN) }
+    val parts: Path by lazy { compiled(base, "parts", "Frames.kt" to FRAMES, "Parted.kt" to PARTED) }
+    val copiesJar: Path by lazy {
+        val jar = base.resolve("copies.jar")
+        JarOutputStream(jar.outputStream()).use { zip ->
+            Files.walk(copies).use { files ->
+                files.filter { it.isRegularFile() }.forEach { file ->
+                    zip.putNextEntry(JarEntry(copies.relativize(file).joinToString("/")))
+                    zip.write(file.readBytes())
+                    zip.closeEntry()
+                }
             }
         }
+        jar
     }
-    jar
 }
+
+private lateinit var compiled: CompiledCompose
 
 private fun loading(hiding: (List<Any>, List<String>) -> Superseded = ::Superseded): DetektTool =
     DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, hiding)
@@ -102,7 +109,18 @@ private fun DetektTool.ask(
     val compiler = DetektCompiler(null, null, emptyList(), listOfNotNull(plugin), emptyList(), true)
     val more = listOf(against.toString())
     return analyze(
-        request(setup, base, runtime, content, path, own = own, beside = beside, compiler = compiler, more = more, errorsOnly = errorsOnly)
+        request(
+            setup,
+            compiled.base,
+            runtime,
+            content,
+            path,
+            own = own,
+            beside = beside,
+            compiler = compiler,
+            more = more,
+            errorsOnly = errorsOnly,
+        )
     )
 }
 
@@ -112,7 +130,8 @@ private fun kinds(reply: ToolReply): List<String> =
 class ComposeTest {
     @Test
     fun `production loads Compose and reports a Compose-only error`() {
-        val (clean, outside) = DetektTool().use { it.ask("product", SCREEN, copies) to it.ask("product", SCREEN + PLAIN, copies) }
+        val (clean, outside) =
+            DetektTool().use { it.ask("product", SCREEN, compiled.copies) to it.ask("product", SCREEN + PLAIN, compiled.copies) }
 
         assertThat(clean.errors).isEmpty()
         assertThat(clean.note).isNull()
@@ -123,11 +142,12 @@ class ComposeTest {
 
     @Test
     fun `reports compiler errors when the Compose jar has no registrar the compiler uses`() {
-        val former = plugin("compose-former", COMPOSE, "", processes = COMPOSE, service = FORMER_REGISTRAR)
+        val former = plugin(shared, "compose-former", COMPOSE, "", processes = COMPOSE, service = FORMER_REGISTRAR)
 
         val (wrong, outside) =
             DetektTool().use {
-                it.ask("former", SCREEN + WRONG, copies, plugin = former) to it.ask("former", SCREEN + PLAIN, copies, plugin = former)
+                it.ask("former", SCREEN + WRONG, compiled.copies, plugin = former) to
+                    it.ask("former", SCREEN + PLAIN, compiled.copies, plugin = former)
             }
 
         assertThat(kinds(wrong)).containsExactly("RETURN_TYPE_MISMATCH")
@@ -139,9 +159,9 @@ class ComposeTest {
 
     @Test
     fun `reports compiler errors when the Compose registrar cannot return its id`() {
-        val untold = plugin("compose-untold", COMPOSE, "", tells = NO_ID, processes = COMPOSE)
+        val untold = plugin(shared, "compose-untold", COMPOSE, "", tells = NO_ID, processes = COMPOSE)
 
-        val wrong = DetektTool().use { it.ask("untold", SCREEN + WRONG, copies, plugin = untold) }
+        val wrong = DetektTool().use { it.ask("untold", SCREEN + WRONG, compiled.copies, plugin = untold) }
 
         assertThat(kinds(wrong)).containsExactly("RETURN_TYPE_MISMATCH")
         assertThat(wrong.note).isNull()
@@ -151,9 +171,9 @@ class ComposeTest {
     @Test
     fun `Compose compiles a file also in a jar and flags composable calls from non-composable functions`() {
         loading().use { tool ->
-            val clean = tool.ask("jar", SCREEN, copiesJar)
-            val again = tool.ask("jar", SCREEN + "\n", copiesJar)
-            val outside = tool.ask("jar", SCREEN + PLAIN, copiesJar)
+            val clean = tool.ask("jar", SCREEN, compiled.copiesJar)
+            val again = tool.ask("jar", SCREEN + "\n", compiled.copiesJar)
+            val outside = tool.ask("jar", SCREEN + PLAIN, compiled.copiesJar)
 
             assertThat(clean.errors).isEmpty()
             assertThat(clean.note).isNull()
@@ -168,9 +188,9 @@ class ComposeTest {
     @Test
     fun `Compose compiles multifile targets, task sources and siblings alongside their compiled copy`() {
         loading().use { tool ->
-            val target = tool.ask("part", PARTED, parts, path = "src/main/kotlin/app/Parted.kt", own = frames)
-            val own = tool.ask("own", FRAMED, parts, path = "src/main/kotlin/app/Framed.kt", own = frames)
-            val beside = tool.ask("beside", FRAMED, parts, path = "src/main/kotlin/app/Framed.kt", own = emptyList(), beside = frames)
+            val target = tool.ask("part", PARTED, compiled.parts, path = "src/main/kotlin/app/Parted.kt", own = frames)
+            val own = tool.ask("own", FRAMED, compiled.parts, path = "src/main/kotlin/app/Framed.kt", own = frames)
+            val beside = tool.ask("beside", FRAMED, compiled.parts, path = "src/main/kotlin/app/Framed.kt", own = emptyList(), beside = frames)
 
             assertThat(listOf(target, own, beside).flatMap { it.errors }).isEmpty()
             assertThat(listOf(target, own, beside).map { it.outcome.toString() }).containsExactly("TOLD", "TOLD", "TOLD")
@@ -180,9 +200,9 @@ class ComposeTest {
     @Test
     fun `checking only compiler errors reports Compose errors only when the plugin is loaded`() {
         loading().use { tool ->
-            val outside = tool.ask("errors", SCREEN + PLAIN, copies, errorsOnly = true)
-            val clean = tool.ask("errors", SCREEN, copies, errorsOnly = true)
-            val without = tool.ask("bare", SCREEN + PLAIN, copies, plugin = null, errorsOnly = true)
+            val outside = tool.ask("errors", SCREEN + PLAIN, compiled.copies, errorsOnly = true)
+            val clean = tool.ask("errors", SCREEN, compiled.copies, errorsOnly = true)
+            val without = tool.ask("bare", SCREEN + PLAIN, compiled.copies, plugin = null, errorsOnly = true)
 
             assertThat(kinds(outside)).contains(OUTSIDE)
             assertThat(outside.findings).isEmpty()
@@ -195,7 +215,8 @@ class ComposeTest {
     fun `if libraries cannot be filtered, notes that Compose was skipped and reports only compiler errors`() {
         val blind = { _: List<Any>, classpath: List<String> -> Superseded(listOf(Any()), classpath) }
 
-        val (outside, wrong) = loading(blind).use { it.ask("blind", SCREEN + PLAIN, copies) to it.ask("blind", SCREEN + WRONG, copies) }
+        val (outside, wrong) =
+            loading(blind).use { it.ask("blind", SCREEN + PLAIN, compiled.copies) to it.ask("blind", SCREEN + WRONG, compiled.copies) }
 
         val said =
             "the compiler plugin $COMPOSE was not loaded (the setup cannot keep the compiled copies of source files from its " +
@@ -210,9 +231,9 @@ class ComposeTest {
 
     @Test
     fun `reports that Compose failed to register and reports compiler errors without marking them uncertain`() {
-        val broken = plugin("compose-broken", COMPOSE, OTHER_COMPILER)
+        val broken = plugin(shared, "compose-broken", COMPOSE, OTHER_COMPILER)
 
-        val wrong = loading().use { it.ask("broken", SCREEN + WRONG, copies, plugin = broken) }
+        val wrong = loading().use { it.ask("broken", SCREEN + WRONG, compiled.copies, plugin = broken) }
 
         assertThat(kinds(wrong)).containsExactly("RETURN_TYPE_MISMATCH")
         assertThat(wrong.note)
@@ -225,13 +246,13 @@ class ComposeTest {
 
     @Test
     fun `if Compose fails on first use, reports the file's error and skips Compose from then on`() {
-        val later =
-            plugin("compose-later", COMPOSE, "storage.registerExtension(FirExtensionRegistrarAdapter.Companion, new Later());", FAILS_LATER)
+        val registers = "storage.registerExtension(FirExtensionRegistrarAdapter.Companion, new Later());"
+        val later = plugin(shared, "compose-later", COMPOSE, registers, FAILS_LATER)
 
         val (first, second) =
             loading().use {
-                it.ask("later", SCREEN + WRONG, copies, plugin = later) to
-                    it.ask("later", SCREEN, copies, plugin = later)
+                it.ask("later", SCREEN + WRONG, compiled.copies, plugin = later) to
+                    it.ask("later", SCREEN, compiled.copies, plugin = later)
             }
 
         assertThat(kinds(first)).containsExactly("RETURN_TYPE_MISMATCH")
@@ -242,5 +263,17 @@ class ComposeTest {
         assertThat(first.doubt).isNull()
         assertThat(second.errors).isEmpty()
         assertThat(second.reused).isTrue()
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun compile() {
+            compiled = CompiledCompose(shared)
+        }
     }
 }

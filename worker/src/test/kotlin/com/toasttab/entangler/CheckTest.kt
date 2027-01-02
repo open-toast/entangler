@@ -31,6 +31,7 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -118,8 +119,10 @@ private val FIXTURES = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:
 private fun tasks(content: String): List<String> =
     content.lines().mapNotNull { line -> line.substringAfter("// task ", "").takeIf(String::isNotEmpty) }
 
-class CheckTest {
-    private val synced = SyncedRepository()
+class CheckTest(
+    @TempDir temporary: Path
+) {
+    private val synced = SyncedRepository(temporary)
     private val home = synced.home
     private val paused = mutableListOf<Duration>()
     private val scheduler =

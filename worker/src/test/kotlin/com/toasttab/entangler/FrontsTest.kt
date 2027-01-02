@@ -40,6 +40,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.net.BindException
 import java.net.InetAddress
@@ -50,7 +51,6 @@ import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -121,6 +121,9 @@ private val HARNESSES = listOf(Stand("poster", false), Stand("caller", true))
 
 @Timeout(60)
 class FrontsTest {
+    @TempDir(factory = ShortTempDir::class)
+    lateinit var temporary: Path
+
     private val events = CopyOnWriteArrayList<Event>()
     private val commands = CopyOnWriteArrayList<List<String>>()
     private val checks = CopyOnWriteArrayList<Pair<String, String>>()
@@ -143,18 +146,15 @@ class FrontsTest {
             connections = { connections.incrementAndGet() },
             onError = { _, failure -> throw failure },
         )
-    private val directories = mutableListOf<Path>()
     private val port by lazy { fronts.also { it.listenHttp(0) }.httpPort!! }
     private val socket by lazy { socketPath().also { fronts.listenUnix(it, Never) } }
 
-    /** Use `/tmp` because a path under the test's temporary directory can be too long for a Unix socket address. */
     private fun socketPath(): Path =
-        Files.createTempDirectory(Path.of("/tmp"), "fronts").also { directories.add(it) }.resolve("s")
+        temporary.resolve("s")
 
     @AfterEach
     fun remove() {
         fronts.close()
-        directories.forEach { it.toFile().deleteRecursively() }
     }
 
     private fun handled(): List<String> =

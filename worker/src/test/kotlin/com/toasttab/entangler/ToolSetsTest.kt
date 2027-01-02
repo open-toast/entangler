@@ -24,9 +24,10 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.engine.Loaders
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 
 private const val TOOL_SETS = 5
@@ -34,8 +35,10 @@ private const val ROUNDS = 3
 private const val LOADER_LIMIT = 2
 private val USERS = listOf("detekt", "detekt-tr")
 
-class ToolSetsTest {
-    private val directory = Files.createTempDirectory("tool-sets")
+class ToolSetsTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val directory = temporary.resolve("tool-sets").createDirectories()
     private val loaders = Loaders(DetektSettings::class.java)
     private val classpath =
         System.getProperty("entangler.detektJars").split(File.pathSeparator).map(Path::of) +
@@ -50,7 +53,7 @@ class ToolSetsTest {
                 USERS.forEach { user -> analyzed(user, "tool set $set", made) }
             }
         }
-        val held = held(made)
+        val held = held(temporary, made)
 
         assertThat(made.size).isEqualTo(ROUNDS * TOOL_SETS)
         assertWithMessage(held.joinToString("\n")).that(held.size).isAtMost(LOADER_LIMIT)

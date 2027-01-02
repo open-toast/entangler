@@ -17,14 +17,17 @@ package com.toasttab.entangler.incremental
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
 
-class SuspectsTest {
-    private val directory = Files.createTempDirectory("suspects").resolve("asked")
+class SuspectsTest(
+    @param:TempDir private val temporary: Path
+) {
+    private val directory = temporary.resolve("suspects").createDirectories().resolve("asked")
     private val build = Path.of("/a/checkout")
     private val other = Path.of("/another/checkout")
 
@@ -85,7 +88,7 @@ class SuspectsTest {
         val suspects = Suspects(directory)
         suspects.doubt(build, setOf(":app"))
         directory.listDirectoryEntries("*.again").single().writeText("not a number :app\n")
-        val blocked = Files.createTempFile("suspects", "file")
+        val blocked = temporary.resolve("suspectsfile").createFile()
         val unwritable = Suspects(blocked.resolve("asked"))
 
         unwritable.doubt(build, setOf(":app"))
@@ -101,7 +104,7 @@ class SuspectsTest {
         val suspects = Suspects(directory)
         suspects.raise(build)
         directory.listDirectoryEntries().single().writeText("not a number")
-        val blocked = Files.createTempFile("suspects", "file")
+        val blocked = temporary.resolve("suspectsfile").createFile()
         val unwritable = Suspects(blocked.resolve("asked"))
 
         unwritable.asking(build, true)

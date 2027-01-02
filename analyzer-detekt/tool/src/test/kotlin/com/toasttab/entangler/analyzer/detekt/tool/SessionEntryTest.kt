@@ -22,7 +22,9 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -37,76 +39,81 @@ import kotlin.io.path.writeText
 
 private const val AT_ONCE = 8
 
-private val directory = Files.createTempDirectory("detekt-session-entry")
-private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
+private class EnteringRules(
+    val directory: Path
+) {
+    val jar: Path = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
 
-private val rules: Path by lazy {
-    val work = directory.resolve("rules").createDirectories()
-    val source =
-        work.resolve("Entering.java").also {
-            it.writeText(
-                """
-                import dev.detekt.api.Config;
-                import dev.detekt.api.Rule;
-                import dev.detekt.api.RuleName;
-                import dev.detekt.api.RuleSet;
-                import dev.detekt.api.RuleSetId;
-                import dev.detekt.api.RuleSetProvider;
-                import java.util.Map;
-                import java.util.function.Function;
-                import org.jetbrains.kotlin.psi.KtFile;
+    val rules: Path by lazy {
+        val work = directory.resolve("rules").createDirectories()
+        val source =
+            work.resolve("Entering.java").also {
+                it.writeText(
+                    """
+                    import dev.detekt.api.Config;
+                    import dev.detekt.api.Rule;
+                    import dev.detekt.api.RuleName;
+                    import dev.detekt.api.RuleSet;
+                    import dev.detekt.api.RuleSetId;
+                    import dev.detekt.api.RuleSetProvider;
+                    import java.util.Map;
+                    import java.util.function.Function;
+                    import org.jetbrains.kotlin.psi.KtFile;
 
-                public class Entering implements RuleSetProvider {
-                    public RuleSetId getRuleSetId() { return new RuleSetId("entering"); }
+                    public class Entering implements RuleSetProvider {
+                        public RuleSetId getRuleSetId() { return new RuleSetId("entering"); }
 
-                    public RuleSet instance() {
-                        return new RuleSet(getRuleSetId(), Map.of(new RuleName("Enters"), config -> new Enters(config)));
-                    }
+                        public RuleSet instance() {
+                            return new RuleSet(getRuleSetId(), Map.of(new RuleName("Enters"), config -> new Enters(config)));
+                        }
 
-                    public static class Enters extends Rule {
-                        public Enters(Config config) { super(config, "Tells which thread reads a file.", null); }
+                        public static class Enters extends Rule {
+                            public Enters(Config config) { super(config, "Tells which thread reads a file.", null); }
 
-                        @Override
-                        @SuppressWarnings("unchecked")
-                        public void visitKtFile(KtFile file) {
-                            Function<Object, Runnable> entered = (Function<Object, Runnable>) System.getProperties().get("$ENTERED");
-                            Runnable leave = entered.apply(file.getProject());
-                            try {
-                                super.visitKtFile(file);
-                            } finally {
-                                leave.run();
+                            @Override
+                            @SuppressWarnings("unchecked")
+                            public void visitKtFile(KtFile file) {
+                                Function<Object, Runnable> entered = (Function<Object, Runnable>) System.getProperties().get("$ENTERED");
+                                Runnable leave = entered.apply(file.getProject());
+                                try {
+                                    super.visitKtFile(file);
+                                } finally {
+                                    leave.run();
+                                }
                             }
                         }
                     }
-                }
-                """.trimIndent()
-            )
-        }
-    val output = work.resolve("classes").createDirectories()
-    val classpath = System.getProperty("java.class.path")
-    val exit = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-cp", classpath, "-d", output.toString(), source.toString())
-    check(exit == 0) { "javac failed" }
-    val made = work.resolve("rules.jar")
-    JarOutputStream(made.outputStream()).use { out ->
-        Files.list(output).use { listed -> listed.filter { it.isRegularFile() }.toList() }.forEach { compiled ->
-            out.putNextEntry(JarEntry(compiled.fileName.toString()))
-            out.write(compiled.readBytes())
+                    """.trimIndent()
+                )
+            }
+        val output = work.resolve("classes").createDirectories()
+        val classpath = System.getProperty("java.class.path")
+        val exit = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-cp", classpath, "-d", output.toString(), source.toString())
+        check(exit == 0) { "javac failed" }
+        val made = work.resolve("rules.jar")
+        JarOutputStream(made.outputStream()).use { out ->
+            Files.list(output).use { listed -> listed.filter { it.isRegularFile() }.toList() }.forEach { compiled ->
+                out.putNextEntry(JarEntry(compiled.fileName.toString()))
+                out.write(compiled.readBytes())
+                out.closeEntry()
+            }
+            out.putNextEntry(JarEntry("META-INF/services/dev.detekt.api.RuleSetProvider"))
+            out.write("Entering\n".toByteArray())
             out.closeEntry()
         }
-        out.putNextEntry(JarEntry("META-INF/services/dev.detekt.api.RuleSetProvider"))
-        out.write("Entering\n".toByteArray())
-        out.closeEntry()
+        made
     }
-    made
+
+    val turnedOn: Path = directory.resolve("entering.yml").also { it.writeText("entering:\n  Enters:\n    active: true\n") }
 }
 
-private val turnedOn = directory.resolve("entering.yml").also { it.writeText("entering:\n  Enters:\n    active: true\n") }
+private lateinit var compiled: EnteringRules
 
 private fun request(setup: String, full: Boolean, index: Int): ToolRequest<DetektSettings> =
     ToolRequest(
-        path = directory.resolve("src/main/kotlin/app/Read$index.kt").toString(),
+        path = compiled.directory.resolve("src/main/kotlin/app/Read$index.kt").toString(),
         content = "package app\n\nclass Read$index(val name: String)\n",
-        checkout = directory.toString(),
+        checkout = compiled.directory.toString(),
         environment = setup,
         limit = 4,
         settings =
@@ -115,11 +122,11 @@ private fun request(setup: String, full: Boolean, index: Int): ToolRequest<Detek
             errorsOnly = false,
             own = emptyList(),
             beside = emptyList(),
-            configs = listOf(turnedOn.toString()),
+            configs = listOf(compiled.turnedOn.toString()),
             buildUponDefaultConfig = true,
-            plugins = listOf(rules.toString()),
+            plugins = listOf(compiled.rules.toString()),
             pluginsName = "entering rules",
-            classpath = listOf(jar.toString()),
+            classpath = listOf(compiled.jar.toString()),
             friends = emptyList(),
             jvmTarget = "21",
             compiler = DetektCompiler.PLAIN,
@@ -168,6 +175,18 @@ class SessionEntryTest {
             val (entered, _) = together(tool, requests)
 
             assertThat(listOf(entered.sessions, entered.most)).containsExactly(setups.size, 1).inOrder()
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun compile() {
+            compiled = EnteringRules(shared)
         }
     }
 }

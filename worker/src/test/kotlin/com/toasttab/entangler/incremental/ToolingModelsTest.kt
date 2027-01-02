@@ -26,6 +26,7 @@ import org.gradle.tooling.GradleConnectionException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -79,11 +80,12 @@ private val repository: Path = Path.of(System.getProperty("entangler.launcher"))
 private val agent: Path = Path.of(System.getProperty("entangler.agent"))
 
 private class Build(
+    directory: Path,
     isolated: Boolean,
     private val marked: Boolean = true,
     dedicated: Boolean = false,
 ) {
-    val root: Path = Files.createTempDirectory("incremental").toRealPath()
+    val root: Path = directory.resolve("incremental").createDirectories().toRealPath()
     val out: Path = root.resolveSibling("${root.fileName}-out")
     val output: Path = root.resolveSibling("${root.fileName}-printed")
     val logged = mutableListOf<String>()
@@ -158,9 +160,12 @@ private class Build(
 }
 
 class ToolingModelsTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `both routes agree before and after a build script edit when the build's daemons have the agent`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
 
         val first = build.synced(build.runner)
         val marked = build.marker
@@ -199,7 +204,7 @@ class ToolingModelsTest {
 
     @Test
     fun `both routes agree at each sync as two projects add source directories one at a time`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
         build.root.resolve("app/src/main").createDirectories()
         build.root.resolve("lib/src/main").createDirectories()
         build.synced(build.runner)
@@ -223,7 +228,7 @@ class ToolingModelsTest {
 
     @Test
     fun `runs the task once after an ineffective sync, then has Gradle reread every project`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
         build.synced(build.runner)
         build.synced(build.runner)
         build.synced(build.runner)
@@ -245,7 +250,7 @@ class ToolingModelsTest {
 
     @Test
     fun `starts a daemon with the agent if the build's daemons lack it`() {
-        val build = Build(isolated = true, marked = false)
+        val build = Build(temporary, isolated = true, marked = false)
 
         build.synced(build.runner)
         val marked = build.marker
@@ -265,7 +270,7 @@ class ToolingModelsTest {
 
     @Test
     fun `reports a missing agent before requesting any models`() {
-        val build = Build(isolated = true, marked = false)
+        val build = Build(temporary, isolated = true, marked = false)
 
         val failure =
             assertThrows<GradleConnectionException> {
@@ -277,7 +282,7 @@ class ToolingModelsTest {
 
     @Test
     fun `without Isolated Projects every sync runs the task and Gradle never receives the agent`() {
-        val build = Build(isolated = false, marked = false)
+        val build = Build(temporary, isolated = false, marked = false)
 
         val first = build.synced(build.runner)
         val second = build.synced(build.runner)
@@ -291,7 +296,7 @@ class ToolingModelsTest {
 
     @Test
     fun `uses the checkout daemon even if the build's own daemons have the agent`() {
-        val build = Build(isolated = true, dedicated = true)
+        val build = Build(temporary, isolated = true, dedicated = true)
         build.synced(build.runner)
         val own = build.out.resolve(DAEMON_FILE).readText().substringBefore(' ')
 
@@ -313,7 +318,7 @@ class ToolingModelsTest {
 
     @Test
     fun `a restarted worker reuses Gradle's cache while a client without the stable key starts fresh`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
         val restarted = { key: String -> ToolingModels(agent, build.route.accepted, key, Duration.ofMinutes(1), GRACE, null, ::reloaded) }
         val printed = { key: String ->
             restarted(key).fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture(), false)
@@ -341,7 +346,7 @@ class ToolingModelsTest {
 
     @Test
     fun `cancels a timed out fetch and starts the next one from scratch`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
 
         val ended =
             assertThrows<StoppedException> {
@@ -365,7 +370,7 @@ class ToolingModelsTest {
     @Test
     @Timeout(600)
     fun `cancelling a fetch during Gradle configuration ends the fetch even if the build keeps running`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
         val settings = build.root.resolve("settings.gradle.kts")
         val plain = settings.readText()
         val stop = CompletableFuture<Unit>()
@@ -392,7 +397,7 @@ class ToolingModelsTest {
 
     @Test
     fun `cancels a fetch no longer needed at startup and reports it as stopped`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
         build.synced(build.runner)
 
         val stopped = CompletableFuture.completedFuture(Unit)
@@ -404,7 +409,7 @@ class ToolingModelsTest {
 
     @Test
     fun `a Gradle configuration failure breaks both sync methods and forces task retries until one succeeds`() {
-        val build = Build(isolated = true)
+        val build = Build(temporary, isolated = true)
         build.synced(build.runner)
         build.root.file("lib/build.gradle.kts", "error(\"this build is broken\")\n")
 

@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.await
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -28,6 +29,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 
 private val HOUR = Duration.ofHours(1)
@@ -49,8 +51,10 @@ private class Halting(
 }
 
 @Timeout(60)
-class StatsTest {
-    private val directory = Files.createTempDirectory("stats")
+class StatsTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("stats").createDirectories()
     private val errors = CopyOnWriteArrayList<String>()
     private var now = Instant.EPOCH + Duration.ofDays(40)
 

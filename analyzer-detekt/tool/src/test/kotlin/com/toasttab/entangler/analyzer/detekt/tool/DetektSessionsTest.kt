@@ -22,8 +22,10 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.telling
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -37,83 +39,93 @@ import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
 
-private val directory = Files.createTempDirectory("detekt-sessions")
-private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
-
 private const val LOADS = "entangler.planted.loads"
 private const val PROVIDER = "dev.detekt.api.RuleSetProvider"
 private const val PLANTED = "package app\n\nclass Planted\n"
 
-private val rules: Path by lazy {
-    val work = directory.resolve("rules").createDirectories()
-    val source =
-        work.resolve("Planted.java").also {
-            it.writeText(
-                """
-                import dev.detekt.api.Config;
-                import dev.detekt.api.Entity;
-                import dev.detekt.api.Finding;
-                import dev.detekt.api.Rule;
-                import dev.detekt.api.RuleName;
-                import dev.detekt.api.RuleSet;
-                import dev.detekt.api.RuleSetId;
-                import dev.detekt.api.RuleSetProvider;
-                import java.util.List;
-                import java.util.Map;
-                import org.jetbrains.kotlin.psi.KtClass;
+private class PlantedRules(
+    val directory: Path
+) {
+    val jar: Path = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
 
-                public class Planted implements RuleSetProvider {
-                    static {
-                        System.setProperty("$LOADS", String.valueOf(Integer.getInteger("$LOADS", 0) + 1));
-                    }
+    val rules: Path by lazy {
+        val work = directory.resolve("rules").createDirectories()
+        val source =
+            work.resolve("Planted.java").also {
+                it.writeText(
+                    """
+                    import dev.detekt.api.Config;
+                    import dev.detekt.api.Entity;
+                    import dev.detekt.api.Finding;
+                    import dev.detekt.api.Rule;
+                    import dev.detekt.api.RuleName;
+                    import dev.detekt.api.RuleSet;
+                    import dev.detekt.api.RuleSetId;
+                    import dev.detekt.api.RuleSetProvider;
+                    import java.util.List;
+                    import java.util.Map;
+                    import org.jetbrains.kotlin.psi.KtClass;
 
-                    public RuleSetId getRuleSetId() { return new RuleSetId("planted"); }
+                    public class Planted implements RuleSetProvider {
+                        static {
+                            System.setProperty("$LOADS", String.valueOf(Integer.getInteger("$LOADS", 0) + 1));
+                        }
 
-                    public RuleSet instance() {
-                        return new RuleSet(getRuleSetId(), Map.of(new RuleName("NamedPlanted"), config -> new NamedPlanted(config)));
-                    }
+                        public RuleSetId getRuleSetId() { return new RuleSetId("planted"); }
 
-                    public static class NamedPlanted extends Rule {
-                        public NamedPlanted(Config config) { super(config, "Reports a class named Planted.", null); }
+                        public RuleSet instance() {
+                            return new RuleSet(getRuleSetId(), Map.of(new RuleName("NamedPlanted"), config -> new NamedPlanted(config)));
+                        }
 
-                        @Override
-                        public void visitClass(KtClass declared) {
-                            if ("Planted".equals(declared.getName())) {
-                                report(new Finding(Entity.Companion.atName(declared), "A class is named Planted.", List.of(), List.of()));
+                        public static class NamedPlanted extends Rule {
+                            public NamedPlanted(Config config) { super(config, "Reports a class named Planted.", null); }
+
+                            @Override
+                            public void visitClass(KtClass declared) {
+                                if ("Planted".equals(declared.getName())) {
+                                    report(new Finding(Entity.Companion.atName(declared), "A class is named Planted.", List.of(), List.of()));
+                                }
+                                super.visitClass(declared);
                             }
-                            super.visitClass(declared);
                         }
                     }
-                }
-                """.trimIndent()
-            )
-        }
-    val output = work.resolve("classes").createDirectories()
-    val classpath = System.getProperty("java.class.path")
-    val exit = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-cp", classpath, "-d", output.toString(), source.toString())
-    check(exit == 0) { "javac failed" }
-    val made = work.resolve("rules.jar")
-    JarOutputStream(made.outputStream()).use { out ->
-        Files.list(output).use { listed -> listed.filter { it.isRegularFile() }.toList() }.forEach { compiled ->
-            out.putNextEntry(JarEntry(compiled.fileName.toString()))
-            out.write(compiled.readBytes())
+                    """.trimIndent()
+                )
+            }
+        val output = work.resolve("classes").createDirectories()
+        val classpath = System.getProperty("java.class.path")
+        val exit = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-cp", classpath, "-d", output.toString(), source.toString())
+        check(exit == 0) { "javac failed" }
+        val made = work.resolve("rules.jar")
+        JarOutputStream(made.outputStream()).use { out ->
+            Files.list(output).use { listed -> listed.filter { it.isRegularFile() }.toList() }.forEach { compiled ->
+                out.putNextEntry(JarEntry(compiled.fileName.toString()))
+                out.write(compiled.readBytes())
+                out.closeEntry()
+            }
+            out.putNextEntry(JarEntry("META-INF/services/$PROVIDER"))
+            out.write("Planted\n".toByteArray())
             out.closeEntry()
         }
-        out.putNextEntry(JarEntry("META-INF/services/$PROVIDER"))
-        out.write("Planted\n".toByteArray())
-        out.closeEntry()
+        made
     }
-    made
+
+    val turnedOn: Path = directory.resolve("planted.yml").also { it.writeText("planted:\n  NamedPlanted:\n    active: true\n") }
+    val misspelled: Path = directory.resolve("misspelled.yml").also { it.writeText("style:\n  MagicNumber:\n    actve: true\n") }
 }
 
-private val turnedOn = directory.resolve("planted.yml").also { it.writeText("planted:\n  NamedPlanted:\n    active: true\n") }
-private val misspelled = directory.resolve("misspelled.yml").also { it.writeText("style:\n  MagicNumber:\n    actve: true\n") }
+private lateinit var compiled: PlantedRules
 
-private fun planted(setup: String, config: Path = turnedOn, content: String = PLANTED, full: Boolean = false): ToolRequest<DetektSettings> =
+private fun planted(
+    setup: String,
+    config: Path = compiled.turnedOn,
+    content: String = PLANTED,
+    full: Boolean = false,
+): ToolRequest<DetektSettings> =
     ToolRequest(
-        path = directory.resolve("src/main/kotlin/app/Planted.kt").toString(),
+        path = compiled.directory.resolve("src/main/kotlin/app/Planted.kt").toString(),
         content = content,
-        checkout = directory.toString(),
+        checkout = compiled.directory.toString(),
         environment = setup,
         limit = 4,
         settings =
@@ -124,9 +136,9 @@ private fun planted(setup: String, config: Path = turnedOn, content: String = PL
             beside = emptyList(),
             configs = listOf(config.toString()),
             buildUponDefaultConfig = true,
-            plugins = listOf(rules.toString()),
+            plugins = listOf(compiled.rules.toString()),
             pluginsName = "planted rules",
-            classpath = listOf(jar.toString()),
+            classpath = listOf(compiled.jar.toString()),
             friends = emptyList(),
             jvmTarget = "21",
             compiler = DetektCompiler.PLAIN,
@@ -202,7 +214,7 @@ class DetektSessionsTest {
     @Test
     fun `a configuration failure fails the request, caches no session and releases the rule jars`() {
         DetektTool().use { tool ->
-            val failed = runCatching { tool.analyze(planted("one", misspelled)) }
+            val failed = runCatching { tool.analyze(planted("one", compiled.misspelled)) }
             val kept = tool.count()
             val loaded = loads()
 
@@ -220,7 +232,7 @@ class DetektSessionsTest {
     fun `a failed request without type resolution drops its setup and the next request rebuilds it`() {
         DetektTool().use { tool ->
             val light = planted("light")
-            val broken = Files.writeString(directory.resolve("broken-baseline.xml"), "not a baseline")
+            val broken = Files.writeString(shared.resolve("broken-baseline.xml"), "not a baseline")
             val settings = light.settings
             val baselined =
                 DetektSettings(
@@ -285,5 +297,17 @@ class DetektSessionsTest {
 
         assertThat(known).containsExactly(false, 1).inOrder()
         assertThat(unknown).containsExactly(false, 0).inOrder()
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun compile() {
+            compiled = PlantedRules(shared)
+        }
     }
 }

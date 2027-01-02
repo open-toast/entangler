@@ -18,7 +18,6 @@ package com.toasttab.entangler.regression
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
 
@@ -31,8 +30,10 @@ class GradleReportsTest {
     private val worktree: Path
         get() = temporary.toRealPath()
 
+    private var reports = 0
+
     private fun report(content: String): Path =
-        Files.createTempFile(worktree, "report", ".xml").also { it.writeText(content) }
+        worktree.resolve("report${reports++}.xml").also { it.writeText(content) }
 
     @Test
     fun `parses detekt errors by file, rule, line and column`() {

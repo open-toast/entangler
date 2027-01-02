@@ -39,6 +39,7 @@ internal const val WIDE_RATCHET = "base"
 internal const val WIDE_COMPILED = 1_700_000_000_000L
 
 internal class WideBuild(
+    directory: Path,
     jars: Int,
     modules: Int,
     files: Int,
@@ -53,7 +54,7 @@ internal class WideBuild(
     release: List<String>? = null,
     variants: String? = null,
 ) {
-    val synced = SyncedRepository()
+    val synced = SyncedRepository(directory)
     val root: Path = synced.main
     val host: AnalyzerHost
     val detektTools = ScriptedTools<DetektSettings>(kept = 1)

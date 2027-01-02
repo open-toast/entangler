@@ -19,10 +19,12 @@ import groovy.json.JsonSlurper
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
 import java.io.File
-import java.nio.file.Files
+import java.nio.file.Path
 
-class Checkout {
-    val root: File = Files.createTempDirectory("sync").toRealPath().toFile()
+class Checkout(
+    directory: Path
+) {
+    val root: File = directory.toRealPath().toFile()
     val project: Project = ProjectBuilder.builder().withProjectDir(root).withName("fixture").build()
 
     fun child(name: String): Project =

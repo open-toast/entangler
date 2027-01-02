@@ -31,12 +31,14 @@ import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createDirectories
 
 private class Beside : Analyzer {
     val held = AtomicInteger()
@@ -90,8 +92,10 @@ private class Beside : Analyzer {
     }
 }
 
-class OutrunTest {
-    private val directory = Files.createTempDirectory("outrun")
+class OutrunTest(
+    @TempDir temporary: Path
+) {
+    private val directory = temporary.resolve("outrun").createDirectories()
     private val worktree = Worktree(SPANS, directory, Repo(directory, Unwatched))
     private val stats = Stats(Journal(directory, "stats"), InstantSource.system()) { _, failure -> throw failure }
     private val beside = Beside()

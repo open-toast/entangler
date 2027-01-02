@@ -17,13 +17,15 @@ package com.toasttab.entangler.analyzer.api
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.lang.management.ManagementFactory
 import java.lang.ref.SoftReference
 import java.net.URLClassLoader
-import java.nio.file.Files
 import java.nio.file.Path
 import javax.tools.ToolProvider
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private class Kept(
@@ -33,32 +35,38 @@ private class Kept(
 private val kept = Kept(arrayOfNulls(2))
 private val softly = mutableListOf<SoftReference<Any>>()
 
-private val hot: Path by lazy {
-    val directory = Files.createTempDirectory("hot")
-    val methods =
-        (0 until HOT_METHODS).joinToString("") { method ->
-            val body = (0 until HOT_STATEMENTS).joinToString("") { "s = s * 31 + (x ^ ${it + method});\n" }
-            "static int m$method(int x) {\nint s = $method;\n${body}return s;\n}\n"
-        }
-    val calls = (0 until HOT_METHODS).joinToString("") { "s += m$it(r);\n" }
-    val run = "public void run() {\nint s = 0;\nint r = 0;\nwhile (!stop) {\n${calls}r++;\n}\nsum = s;\n}\n"
-    val fields = "public volatile boolean stop;\npublic int sum;\n"
-    val source = directory.resolve("Hot.java").also { it.writeText("public class Hot implements Runnable {\n$fields$methods$run}\n") }
-    check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", directory.toString(), source.toString()) == 0)
-    directory
+private class Loadable(
+    directory: Path
+) {
+    val hot: Path by lazy {
+        val classes = directory.resolve("hot").createDirectories()
+        val methods =
+            (0 until HOT_METHODS).joinToString("") { method ->
+                val body = (0 until HOT_STATEMENTS).joinToString("") { "s = s * 31 + (x ^ ${it + method});\n" }
+                "static int m$method(int x) {\nint s = $method;\n${body}return s;\n}\n"
+            }
+        val calls = (0 until HOT_METHODS).joinToString("") { "s += m$it(r);\n" }
+        val run = "public void run() {\nint s = 0;\nint r = 0;\nwhile (!stop) {\n${calls}r++;\n}\nsum = s;\n}\n"
+        val fields = "public volatile boolean stop;\npublic int sum;\n"
+        val source = classes.resolve("Hot.java").also { it.writeText("public class Hot implements Runnable {\n$fields$methods$run}\n") }
+        check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", classes.toString(), source.toString()) == 0)
+        classes
+    }
+
+    val cleared: Path by lazy {
+        val classes = directory.resolve("cleared").createDirectories()
+        val fields =
+            "static final java.lang.ref.ReferenceQueue<Object> QUEUE = new java.lang.ref.ReferenceQueue<>();\n" +
+                "static final java.util.List<Cleared> ALL = new java.util.ArrayList<>();\n"
+        val made = "public Cleared() {\nsuper(new Object(), QUEUE);\nALL.add(this);\n}\n"
+        val source = classes.resolve("Cleared.java")
+        source.writeText("public class Cleared extends java.lang.ref.PhantomReference<Object> {\n$fields$made}\n")
+        check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", classes.toString(), source.toString()) == 0)
+        classes
+    }
 }
 
-private val cleared: Path by lazy {
-    val directory = Files.createTempDirectory("cleared")
-    val fields =
-        "static final java.lang.ref.ReferenceQueue<Object> QUEUE = new java.lang.ref.ReferenceQueue<>();\n" +
-            "static final java.util.List<Cleared> ALL = new java.util.ArrayList<>();\n"
-    val made = "public Cleared() {\nsuper(new Object(), QUEUE);\nALL.add(this);\n}\n"
-    val source = directory.resolve("Cleared.java")
-    source.writeText("public class Cleared extends java.lang.ref.PhantomReference<Object> {\n$fields$made}\n")
-    check(ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", directory.toString(), source.toString()) == 0)
-    directory
-}
+private lateinit var loadable: Loadable
 
 private const val QUEUED =
     "Current compiles: \nC2 CompilerThread0  12094       4       Hot::m118 (6595 bytes)\n\nC1 compile queue:\nEmpty\n\n" +
@@ -73,11 +81,14 @@ private const val RESTING =
         "   java.lang.Thread.State: RUNNABLE\n   No compile task\n\n"
 
 class HeldTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `reports the reference chain from a static field to a retained object`() {
         val watched = listOf(watchedKept(), Watched(URLClassLoader(emptyArray())))
 
-        val held = held(watched)
+        val held = held(temporary, watched)
 
         assertThat(held).hasSize(1)
         assertThat(held.single()).endsWith(
@@ -90,28 +101,28 @@ class HeldTest {
         val loader = URLClassLoader(emptyArray())
         softly += SoftReference(loader)
 
-        assertThat(held(listOf(Watched(loader)))).hasSize(1)
-        assertThat(held(listOf(watchedSoftly()))).isEmpty()
+        assertThat(held(temporary, listOf(Watched(loader)))).hasSize(1)
+        assertThat(held(temporary, listOf(watchedSoftly()))).isEmpty()
     }
 
     @Test
     fun `threads that just exited do not retain their context class loader`() {
         val watched = List(ROUNDS) { ended() }
 
-        assertThat(held(watched)).isEmpty()
+        assertThat(held(temporary, watched)).isEmpty()
     }
 
     @Test
     fun `pending JIT compilations do not retain the class loader after the calling thread exits`() {
         assumeTrue(ManagementFactory.getCompilationMXBean() != null)
-        val held = List(ROUNDS) { held(listOf(compiling())) }
+        val held = List(ROUNDS) { held(temporary, listOf(compiling())) }
 
         assertThat(held.flatten()).isEmpty()
     }
 
     @Test
     fun `a softly reachable class loader is not retained by its own reference just cleared by GC`() {
-        val held = List(ROUNDS) { held(listOf(clearing())) }
+        val held = List(ROUNDS) { held(temporary, listOf(clearing())) }
 
         assertThat(held.flatten()).isEmpty()
     }
@@ -139,7 +150,7 @@ class HeldTest {
     }
 
     private fun compiling(): Watched {
-        val loader = URLClassLoader(arrayOf(hot.toUri().toURL()), ClassLoader.getPlatformClassLoader())
+        val loader = URLClassLoader(arrayOf(loadable.hot.toUri().toURL()), ClassLoader.getPlatformClassLoader())
         val running = loader.loadClass("Hot").getDeclaredConstructor().newInstance()
         val thread = Thread(running as Runnable)
         thread.start()
@@ -153,7 +164,7 @@ class HeldTest {
     }
 
     private fun clearing(): Watched {
-        val loader = URLClassLoader(arrayOf(cleared.toUri().toURL()), ClassLoader.getPlatformClassLoader())
+        val loader = URLClassLoader(arrayOf(loadable.cleared.toUri().toURL()), ClassLoader.getPlatformClassLoader())
         val made = loader.loadClass("Cleared").getDeclaredConstructor()
         repeat(CLEARED) { made.newInstance() }
         softly += SoftReference(loader)
@@ -178,6 +189,18 @@ class HeldTest {
         threads.forEach(Thread::start)
         threads.forEach(Thread::join)
         return Watched(loader)
+    }
+
+    companion object {
+        @JvmStatic
+        @TempDir
+        lateinit var shared: Path
+
+        @JvmStatic
+        @BeforeAll
+        fun compile() {
+            loadable = Loadable(shared)
+        }
     }
 }
 
