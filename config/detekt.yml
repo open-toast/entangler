@@ -153,6 +153,8 @@ style:
         reason: 'Tests assert with Truth.'
       - value: 'org.hamcrest.*'
         reason: 'Tests assert with Truth.'
+      - value: 'org.junit.jupiter.api.io.CleanupMode*'
+        reason: 'JUnit deletes a @TempDir directory after the test. A cleanup mode that keeps it leaves it in the temporary directory.'
   ForbiddenMethodCall/clock:
     active: true
     excludes: *tests
