@@ -22,6 +22,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
@@ -139,6 +140,10 @@ constructor(
     @get:Internal
     val jvmArgumentProviders = mutableListOf<CommandLineArgumentProvider>()
 
+    /** Extra environment variables for each test JVM. */
+    @get:Internal
+    abstract val environment: MapProperty<String, String>
+
     /**
      * The number of JVMs that run tests in parallel. Defaults to half the available processors, rounded down to a
      * minimum of one, unless set with the Gradle property `mutate.threads`.
@@ -181,6 +186,7 @@ constructor(
         entries.writeText((mutable.files + classpath.files).joinToString("\n") { it.path })
         val java = launcher.get().executablePath.asFile.path
         val tool = pitest
+        val variables = environment.get()
         val arguments =
             listOf(
                 "--reportDir", report.get().asFile.path,
@@ -200,6 +206,7 @@ constructor(
             classpath = tool
             mainClass.set("org.pitest.mutationtest.commandline.MutationCoverageReport")
             args(arguments)
+            environment(variables)
         }
         val file = list.get().asFile
         val mutants = mutants(report.get().asFile.resolve("mutations.xml"))

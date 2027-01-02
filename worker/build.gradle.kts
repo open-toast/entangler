@@ -163,10 +163,12 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
 
 tasks.test {
     fixtures(jvmArgumentProviders)
+    environment("ENTANGLER_RUNTIME", temporaryDir.resolve("runtime").path)
 }
 
 tasks.named<Mutate>("mutate") {
     fixtures(jvmArgumentProviders)
+    environment.put("ENTANGLER_RUNTIME", temporaryDir.resolve("runtime").path)
 }
 
 application {
