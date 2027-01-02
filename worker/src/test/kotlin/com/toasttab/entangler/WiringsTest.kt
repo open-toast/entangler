@@ -1357,7 +1357,7 @@ class WiringsTest {
         val wirings = synced.wirings(GradleProcess, Instant::now) {}
         val edits =
             """
-            dated=${'$'}(mktemp)
+            dated="${synced.base}/dated"
             touch -r "${'$'}here/app/build.gradle" "${'$'}dated"
             echo '// written while Gradle ran' >> "${'$'}here/app/build.gradle"
             touch -r "${'$'}dated" "${'$'}here/app/build.gradle"
