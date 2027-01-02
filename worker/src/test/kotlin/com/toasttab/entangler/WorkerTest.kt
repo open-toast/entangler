@@ -36,6 +36,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
@@ -67,11 +68,12 @@ class WorkerTest(
     }
 
     @AfterEach
+    @Timeout(20)
     fun stop() {
         if (deadlines.size > 0 && !status.isDone) {
             ask("CMD stop\n")
             deadlines.pass(Duration.ofMillis(100))
-            status.join()
+            status.get(20, TimeUnit.SECONDS)
         }
     }
 
