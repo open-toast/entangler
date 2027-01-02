@@ -171,6 +171,45 @@ style:
         reason: 'A test that sleeps is not deterministic. Set a long deadline and cancel it, or inject a clock.'
       - value: 'kotlinx.coroutines.delay'
         reason: 'A test that waits is not deterministic. Set a long deadline and cancel it, or inject a clock.'
+  ForbiddenMethodCall/tempDir:
+    active: true
+    includes: &junit
+      - '**/src/test/**'
+      - '**/src/testFixtures/**'
+      - '**/src/regressionTest/**'
+    methods:
+      - value: 'java.nio.file.Files.createTempDirectory'
+        reason: 'A test takes its directory from JUnit with @TempDir, which deletes it after the test, and creates its files under it.'
+      - value: 'java.nio.file.Files.createTempFile'
+        reason: 'A test takes its directory from JUnit with @TempDir, which deletes it after the test, and creates its files under it.'
+      - value: 'kotlin.io.path.createTempDirectory'
+        reason: 'A test takes its directory from JUnit with @TempDir, which deletes it after the test, and creates its files under it.'
+      - value: 'kotlin.io.path.createTempFile'
+        reason: 'A test takes its directory from JUnit with @TempDir, which deletes it after the test, and creates its files under it.'
+      - value: 'java.io.File.createTempFile'
+        reason: 'A test takes its directory from JUnit with @TempDir, which deletes it after the test, and creates its files under it.'
+      - value: 'kotlin.io.createTempDir'
+        reason: 'A test takes its directory from JUnit with @TempDir, which deletes it after the test, and creates its files under it.'
+      - value: 'kotlin.io.createTempFile'
+        reason: 'A test takes its directory from JUnit with @TempDir, which deletes it after the test, and creates its files under it.'
+  ForbiddenMethodCall/systemTemp:
+    active: true
+    excludes: *junit
+    methods:
+      - value: 'java.nio.file.Files.createTempDirectory(kotlin.String, vararg java.nio.file.attribute.FileAttribute)'
+        reason: 'This creates in the system temporary directory, where nothing deletes it. Use the overload that names the directory.'
+      - value: 'java.nio.file.Files.createTempFile(kotlin.String, kotlin.String, vararg java.nio.file.attribute.FileAttribute)'
+        reason: 'This creates in the system temporary directory, where nothing deletes it. Use the overload that names the directory.'
+      - value: 'kotlin.io.path.createTempDirectory(kotlin.String, vararg java.nio.file.attribute.FileAttribute)'
+        reason: 'This creates in the system temporary directory, where nothing deletes it. Use the overload that names the directory.'
+      - value: 'kotlin.io.path.createTempFile(kotlin.String, kotlin.String, vararg java.nio.file.attribute.FileAttribute)'
+        reason: 'This creates in the system temporary directory, where nothing deletes it. Use the overload that names the directory.'
+      - value: 'java.io.File.createTempFile(kotlin.String, kotlin.String)'
+        reason: 'This creates in the system temporary directory, where nothing deletes it. Use the overload that names the directory.'
+      - value: 'kotlin.io.createTempDir'
+        reason: 'This is deprecated. Use java.nio.file.Files.createTempDirectory with the directory to create it in.'
+      - value: 'kotlin.io.createTempFile'
+        reason: 'This is deprecated. Use java.nio.file.Files.createTempFile with the directory to create it in.'
   FunctionOnlyReturningConstant:
     active: false
   LoopWithTooManyJumpStatements:

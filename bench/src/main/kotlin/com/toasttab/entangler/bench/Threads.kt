@@ -50,6 +50,7 @@ internal class Threads(
             report(kept)
             return
         }
+        @Suppress("ForbiddenMethodCall/systemTemp")
         val directory = Files.createTempDirectory("sample")
         try {
             report(directory.resolve("sample.txt"))

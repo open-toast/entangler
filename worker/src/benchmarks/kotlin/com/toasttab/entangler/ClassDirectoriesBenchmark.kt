@@ -35,6 +35,7 @@ private val LONG_AFTER: Instant = COMPILED.plusSeconds(60)
 
 @State(Scope.Benchmark)
 class ClassDirectoriesBenchmark {
+    @Suppress("ForbiddenMethodCall/systemTemp")
     private val directory = Files.createTempDirectory("class-directories")
     private val large = listOf(compiled("large", PACKAGES))
     private val small = listOf(compiled("small", SMALL_PACKAGES))

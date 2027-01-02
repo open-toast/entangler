@@ -69,6 +69,7 @@ internal fun run(
     merged: Boolean,
     within: (Process, Duration) -> Boolean,
 ): Ran {
+    @Suppress("ForbiddenMethodCall/systemTemp")
     val file = if (merged) Files.createTempFile("run", ".out") else null
     try {
         val builder = ProcessBuilder(command).directory(directory?.toFile())

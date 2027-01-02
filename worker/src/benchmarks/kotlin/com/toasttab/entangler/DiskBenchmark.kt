@@ -32,6 +32,7 @@ private const val MODULES = 1400
 
 @State(Scope.Benchmark)
 class DiskBenchmark {
+    @Suppress("ForbiddenMethodCall/systemTemp")
     private val directory = Files.createTempDirectory("disk")
     private val files = List(CLASSPATH_FILES) { index -> directory.resolve("library-$index.jar").also { it.writeText("content $index") } }
     private val disk = Disk(Spans(), FRESH, UNUSED, ::monotonic, Instant::now)

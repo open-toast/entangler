@@ -23,6 +23,7 @@ import java.nio.file.Path
 
 /** A temporary directory factory that uses `/tmp` because the default directory can make Unix socket paths too long. */
 internal class ShortTempDir : TempDirFactory {
+    @Suppress("ForbiddenMethodCall/tempDir")
     override fun createTempDirectory(elementContext: AnnotatedElementContext, extensionContext: ExtensionContext): Path =
         Files.createTempDirectory(Path.of("/tmp"), "junit-")
 }

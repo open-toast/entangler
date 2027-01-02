@@ -30,6 +30,7 @@ private const val PLUGINS = 10
 
 @State(Scope.Benchmark)
 class CatalogBenchmark {
+    @Suppress("ForbiddenMethodCall/systemTemp")
     private val catalog =
         Files.createTempFile("catalog", ".toml").also { file ->
             file.writeText(

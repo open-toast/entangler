@@ -115,6 +115,7 @@ internal fun judge(machine: Machine, judging: Judging, grades: Path, changes: Li
     if (pending.isEmpty()) {
         return
     }
+    @Suppress("ForbiddenMethodCall/systemTemp")
     val scratch = Files.createTempDirectory("judge")
     val pool = Executors.newFixedThreadPool(seats.size)
     val writing = Any()

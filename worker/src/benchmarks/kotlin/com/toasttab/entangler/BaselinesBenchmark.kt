@@ -34,6 +34,7 @@ private const val LINT_ENTRIES_PER_FILE = 10
 
 @State(Scope.Benchmark)
 class BaselinesBenchmark {
+    @Suppress("ForbiddenMethodCall/systemTemp")
     private val directory = Files.createTempDirectory("baselines")
     private val baseline = directory.resolve("baseline.xml").also { it.writeText(detektBaseline()) }
     private val lintBaseline = directory.resolve("lint-baseline.xml").also { it.writeText(lintBaseline()) }
