@@ -38,7 +38,11 @@ internal class SettledSyncs :
     AfterEachCallback,
     AfterAllCallback {
     override fun afterEach(context: ExtensionContext) {
-        await { settled.all { it() } }
+        try {
+            await { settled.all { it() } }
+        } finally {
+            settled.removeIf { !it() }
+        }
     }
 
     override fun afterAll(context: ExtensionContext) {
