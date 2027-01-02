@@ -121,6 +121,7 @@ testing {
                     val agent = zipTree(configurations.jacocoAgent.map { it.singleFile }).matching { include("jacocoagent.jar") }
                     val installation = regressionInstallation.map { it.destinationDir }
                     val state = layout.buildDirectory.dir("regression-worker")
+                    val runtime = File("/tmp/entangler-regression-${suitePort.get()}")
                     val coverage = workerCoverage
                     val classes = measured
                     dependsOn(llmposter)
@@ -133,6 +134,7 @@ testing {
                     outputs.file(coverage)
                     environment("ENTANGLER_PORT", suitePort.get())
                     listOf("LOGS", "CACHE", "CONFIG").forEach { environment("ENTANGLER_$it", state.get().dir(it.lowercase()).asFile.path) }
+                    environment("ENTANGLER_RUNTIME", runtime.path)
                     systemProperty("entangler.llmposter", llmposter.get().destinationDir.resolve("llmposter").path)
                     doFirst {
                         coverage.get().asFile.delete()
@@ -143,6 +145,9 @@ testing {
                             "-javaagent:${agent.singleFile}=destfile=${coverage.get().asFile},append=true,includes=$classes"
                         )
                         systemProperty("entangler.installation", installation.get().path)
+                    }
+                    doLast {
+                        runtime.deleteRecursively()
                     }
                 }
             }
