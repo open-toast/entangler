@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.log.LoggedEvent
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -58,6 +59,12 @@ class WorkerProcessTest(
     temporary: Path
 ) {
     private val installation = temporary.resolve("worker").createDirectories().toRealPath()
+    private val started = mutableListOf<Process>()
+
+    @AfterEach
+    fun stop() {
+        started.forEach { it.destroyForcibly().waitFor() }
+    }
 
     private fun named(port: Int): Map<String, String> =
         mapOf("PORT" to "$port", "LOGS" to "$installation/logs", "CACHE" to "$installation/cache", "RUNTIME" to "$installation/run") +
@@ -70,7 +77,7 @@ class WorkerProcessTest(
         val builder = ProcessBuilder(command).redirectInput(File("/dev/null")).redirectOutput(ProcessBuilder.Redirect.DISCARD)
         builder.environment().keys.removeIf { it.startsWith(SETTINGS) }
         builder.environment() += settings.mapKeys { SETTINGS + it.key } + ("HOME" to "$installation")
-        return builder.start()
+        return builder.start().also(started::add)
     }
 
     private fun worker(settings: Map<String, String>, vararg arguments: String): Ended {

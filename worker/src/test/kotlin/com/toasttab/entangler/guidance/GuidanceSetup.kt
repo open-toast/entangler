@@ -20,7 +20,6 @@ import com.toasttab.entangler.Deadline
 import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.FileClock
 import com.toasttab.entangler.Fresh
-import com.toasttab.entangler.GRADLE_STAND_IN
 import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Never
 import com.toasttab.entangler.SPANS
@@ -60,6 +59,7 @@ import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.SETTLE
 import com.toasttab.entangler.session.Sessions
+import com.toasttab.entangler.waitingStandIn
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Looking
 import com.toasttab.entangler.workspace.SyncRunner
@@ -575,7 +575,7 @@ internal abstract class GuidanceSetup(
         )
 
     init {
-        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN.replace("echo run", "while [ ! -e \"$go\" ]; do sleep 0.05; done; echo run"))
+        synced.main.resolve("gradlew").writeText(waitingStandIn(go))
         synced.main.resolve(SOURCE).parent.createDirectories()
         synced.main.resolve(SOURCE).writeText(BEFORE)
         synced.git("add", ".")

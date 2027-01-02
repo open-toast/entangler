@@ -149,7 +149,8 @@ class WorkerTest(
     fun `worker exits with code 1 and identifies the run that exceeded five minutes`() {
         val synced = SyncedRepository(temporary.resolve("synced"))
         val buf = synced.base.resolve("buf")
-        buf.writeText("#!/bin/sh\ncat > /dev/null\ntouch \"$0.started\"\nwhile [ ! -e \"$0.released\" ]; do sleep 0.1; done\n")
+        val waiting = "while [ ! -e \"$0.released\" ] && kill -0 \$PPID 2>/dev/null; do sleep 0.1; done"
+        buf.writeText("#!/bin/sh\ncat > /dev/null\ntouch \"$0.started\"\n$waiting\n")
         buf.toFile().setExecutable(true)
         val app = """{"path": ":app", "dir": "app", "sections": {"buf": {"dir": "app", "exe": "$buf"}}}"""
         synced.report(synced.main, """{"path": ":", "dir": ""}""", app, emptyMap())

@@ -47,6 +47,10 @@ echo run >> "${'$'}here/runs"
 cp -R "${'$'}here"/reported/. "${'$'}out"/
 """
 
+// Stop polling if the parent JVM exits. Killing the test run can leave the script running.
+internal fun waitingStandIn(go: Path): String =
+    GRADLE_STAND_IN.replace("echo run", "while [ ! -e \"$go\" ] && kill -0 \$PPID 2>/dev/null; do sleep 0.05; done; echo run")
+
 internal const val FAILING_GRADLE =
     """#!/bin/sh
 echo run >> "${'$'}(dirname "${'$'}0")/runs"

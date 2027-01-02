@@ -275,7 +275,8 @@ class TreeStateTest {
         val held = temporary.resolve("held").createDirectories()
         val release = held.resolve("release")
         val pid = held.resolve("pid")
-        val command = listOf("sh", "-c", "(while [ ! -e '$release' ]; do sleep 0.05; done & echo ${'$'}! > '$pid'); echo printed")
+        val waiting = "while [ ! -e '$release' ] && kill -0 ${'$'}PPID 2>/dev/null; do sleep 0.05; done"
+        val command = listOf("sh", "-c", "($waiting & echo ${'$'}! > '$pid'); echo printed")
 
         val printed =
             try {

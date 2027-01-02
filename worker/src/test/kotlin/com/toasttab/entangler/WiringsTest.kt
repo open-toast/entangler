@@ -1095,7 +1095,7 @@ class WiringsTest {
         wirings.sync(synced.worktree)
         assertThat(wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)).isFalse()
 
-        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN.replace("echo run", "while [ ! -e \"$go\" ]; do sleep 0.05; done; echo run"))
+        synced.main.resolve("gradlew").writeText(waitingStandIn(go))
         synced.main.resolve("app/build.gradle").writeText("// changed\n")
         wirings.need(synced.worktree, SOURCE)
 
